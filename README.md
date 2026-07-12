@@ -180,6 +180,7 @@ pytest                # 단위/통합 테스트 117개 (실 API 불필요 — �
 테스트는 지표 수치·전략 신호·리스크 불변식(청산 캡 우회)·원장 실현손익·엔진 세션 전환을 검증합니다.
 
 ## 배포 (둘 다 시장 → 사실상 24h)
+**`git clone` 으로 배포하면 업데이트가 쉽습니다** — `bash deploy/update.sh` 한 줄로 `git pull` + 의존성 갱신 + 서비스 재시작(launchd/systemd 자동 감지). ZIP 다운로드본은 매번 재다운로드해야 하니 **git 배포를 권장**합니다.
 - **서울 리전 클라우드 VM** — `deploy/toss-bot.service` (systemd, 자동재시작). 토스 서버와 레이턴시 최저, 정전·인터넷과 무관.
 - **Mac mini 상시구동** — `deploy/com.toss.bot.plist` (launchd + caffeinate). 무료지만 아래 체크리스트 필수.
 - Cloudflare Workers·GitHub Actions 는 Cron 최소 간격(1분/5분)·상시루프 불가로 **단타에 부적합**.
@@ -188,7 +189,7 @@ pytest                # 단위/통합 테스트 117개 (실 API 불필요 — �
 **결론: 하드웨어는 전혀 문제없음.** 애플실리콘 Mac mini 는 유휴 ~5–10W로 수년간 상시구동에 적합한 기기입니다.
 문제는 하드웨어가 아니라 **macOS 운영 설정**이며, 아래만 잡으면 안정적으로 돌아갑니다. (특히 ★ 항목은 새벽 미국장에서 봇이 조용히 죽는 주범)
 
-> 🚀 **한 줄 자동 셋업**: 이 폴더를 맥미니로 복사한 뒤 `bash deploy/setup_macmini.sh` 실행 →
+> 🚀 **한 줄 자동 셋업**: 맥미니에서 `git clone`(권장) 후 `bash deploy/setup_macmini.sh` 실행 →
 > venv·의존성·logs·pmset(1·3번)·launchd(4번)를 자동 처리하고, **사람만 할 수 있는 나머지(2·5번, .env, FileVault)** 를 안내합니다.
 > 아래 8개는 그 스크립트가 무엇을 자동/수동으로 처리하는지에 대한 상세 설명입니다.
 

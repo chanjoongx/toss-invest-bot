@@ -1,8 +1,10 @@
 #!/usr/bin/env bash
 # ─────────────────────────────────────────────────────────────────────────────
 # 맥미니 24시간 봇 자동 셋업 (한 번만 실행).
-#   1) 이 폴더(프로젝트 루트)를 맥미니로 복사한 뒤
-#   2) bash deploy/setup_macmini.sh   실행
+#   1) git clone https://github.com/chanjoongx/toss-invest-bot.git   (권장 — 이후 업데이트가 쉬움)
+#      또는 이 폴더를 맥미니로 복사
+#   2) cd 프로젝트루트 → bash deploy/setup_macmini.sh   실행
+#   ▶ 이후 업데이트:  bash deploy/update.sh   (git pull + 의존성 + 재시작)
 #
 # 이 스크립트가 자동으로 하는 일:
 #   - 파이썬 venv 생성 + 의존성 설치
