@@ -1,0 +1,21 @@
+# 서울 리전 클라우드 VM(Ubuntu) 용 systemd 유닛.
+#   sudo cp deploy/toss-bot.service /etc/systemd/system/
+#   sudo systemctl daemon-reload && sudo systemctl enable --now toss-bot
+#   journalctl -u toss-bot -f        # 로그 보기
+[Unit]
+Description=Toss Open API trading bot
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+WorkingDirectory=/opt/toss-bot
+ExecStart=/opt/toss-bot/.venv/bin/python run.py
+Restart=always
+RestartSec=5
+# 폭주/재시작 루프 방지: 60초 내 5회 이상 죽으면 정지
+StartLimitIntervalSec=60
+StartLimitBurst=5
+
+[Install]
+WantedBy=multi-user.target

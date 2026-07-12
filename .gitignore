@@ -1,0 +1,15 @@
+# 비밀·로컬 전용 — 절대 커밋 금지
+.env
+.venv/
+logs/
+state/
+KILL
+
+# 파이썬
+__pycache__/
+*.pyc
+*.pyo
+.pytest_cache/
+
+# OS
+.DS_Store

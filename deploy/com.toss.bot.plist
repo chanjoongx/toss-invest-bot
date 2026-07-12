@@ -1,0 +1,32 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  Mac mini 24/7 상시구동용 launchd 에이전트.
+    1) USERNAME/경로 수정 후 저장 (logs 폴더 미리 생성: mkdir -p ~/toss/logs)
+    2) cp deploy/com.toss.bot.plist ~/Library/LaunchAgents/
+    3) launchctl load -w ~/Library/LaunchAgents/com.toss.bot.plist
+    4) 로그: tail -f ~/toss/logs/bot.out   (에러: ~/toss/logs/bot.err)
+  - caffeinate -i : 유휴 잠자기 방지     - KeepAlive : 죽으면 자동 재시작
+  - ThrottleInterval : 크래시 루프 시 재시작 간격(초)
+  ※ LaunchAgent 는 '로그인 후' 실행됨 → 정전 후 무인 재부팅까지 자동화하려면
+    자동 로그인을 켜거나, 본 파일을 LaunchDaemon(/Library/LaunchDaemons)으로 두고
+    <key>UserName</key><string>USERNAME</string> 를 추가하세요. README의 24h 체크리스트 참고.
+-->
+<plist version="1.0">
+<dict>
+  <key>Label</key>            <string>com.toss.bot</string>
+  <key>WorkingDirectory</key> <string>/Users/USERNAME/toss</string>
+  <key>ProgramArguments</key>
+  <array>
+    <string>/usr/bin/caffeinate</string>
+    <string>-i</string>
+    <string>/Users/USERNAME/toss/.venv/bin/python</string>
+    <string>run.py</string>
+  </array>
+  <key>RunAtLoad</key>          <true/>
+  <key>KeepAlive</key>          <true/>
+  <key>ThrottleInterval</key>   <integer>10</integer>
+  <key>ProcessType</key>        <string>Interactive</string>
+  <key>StandardOutPath</key>    <string>/Users/USERNAME/toss/logs/bot.out</string>
+  <key>StandardErrorPath</key>  <string>/Users/USERNAME/toss/logs/bot.err</string>
+</dict>
+</plist>
