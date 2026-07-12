@@ -119,3 +119,103 @@ class Rolling:
         if s is None or s == 0 or m is None:
             return None
         return (x - m) / s
+
+
+class MACD:
+    """MACD — (EMA_fast − EMA_slow) 와 그 시그널선(EMA), 히스토그램(macd − signal)."""
+
+    def __init__(self, fast: int = 12, slow: int = 26, signal: int = 9):
+        self._fast = EMA(fast)
+        self._slow = EMA(slow)
+        self._signal = EMA(signal)
+        self.macd: float | None = None
+        self.signal: float | None = None
+        self.hist: float | None = None
+
+    def update(self, x: float) -> float | None:
+        self.macd = self._fast.update(x) - self._slow.update(x)
+        self.signal = self._signal.update(self.macd)
+        self.hist = self.macd - self.signal
+        return self.hist
+
+
+class BollingerBands:
+    """볼린저 밴드 — 중심(SMA) ± k×표준편차. %b 로 밴드 내 위치를 정규화(0=하단, 1=상단)."""
+
+    def __init__(self, period: int = 20, k: float = 2.0):
+        self._roll = Rolling(period)
+        self.k = k
+        self.mid: float | None = None
+        self.upper: float | None = None
+        self.lower: float | None = None
+
+    def update(self, x: float) -> float | None:
+        self._roll.update(x)
+        m, sd = self._roll.sma(), self._roll.std()
+        if m is None or sd is None:
+            return None
+        self.mid, self.upper, self.lower = m, m + self.k * sd, m - self.k * sd
+        return self.upper
+
+    def pct_b(self, x: float) -> float | None:
+        """%b = (x − 하단) / (상단 − 하단). <0 = 하단 이탈, >1 = 상단 이탈."""
+        if self.upper is None or self.lower is None or self.upper == self.lower:
+            return None
+        return (x - self.lower) / (self.upper - self.lower)
+
+
+class ADX:
+    """Wilder DMI/ADX — 추세 강도(0~100). +DI/−DI 로 방향, ADX 로 강도. 약 2×period 워밍업."""
+
+    def __init__(self, period: int = 14):
+        self.period = period
+        self._ph: float | None = None
+        self._pl = 0.0
+        self._pc = 0.0
+        self._tr: float | None = None
+        self._pdm = 0.0
+        self._ndm = 0.0
+        self._init: list[tuple[float, float, float]] = []
+        self._dxs: list[float] = []
+        self.adx: float | None = None
+        self.plus_di: float | None = None
+        self.minus_di: float | None = None
+
+    def update(self, high: float, low: float, close: float) -> float | None:
+        if self._ph is None:
+            self._ph, self._pl, self._pc = high, low, close
+            return None
+        up, down = high - self._ph, self._pl - low
+        pdm = up if (up > down and up > 0) else 0.0
+        ndm = down if (down > up and down > 0) else 0.0
+        tr = max(high - low, abs(high - self._pc), abs(low - self._pc))
+        self._ph, self._pl, self._pc = high, low, close
+
+        if self._tr is None:                              # Wilder 초기 합계(period 개)
+            self._init.append((tr, pdm, ndm))
+            if len(self._init) < self.period:
+                return None
+            self._tr = sum(t for t, _, _ in self._init)
+            self._pdm = sum(p for _, p, _ in self._init)
+            self._ndm = sum(n for _, _, n in self._init)
+        else:                                             # Wilder 평활(이전 − 이전/period + 신규)
+            self._tr = self._tr - self._tr / self.period + tr
+            self._pdm = self._pdm - self._pdm / self.period + pdm
+            self._ndm = self._ndm - self._ndm / self.period + ndm
+
+        assert self._tr is not None                       # 위 분기에서 항상 설정됨(타입 좁힘)
+        if self._tr <= 0:
+            return self.adx
+        self.plus_di = 100.0 * self._pdm / self._tr
+        self.minus_di = 100.0 * self._ndm / self._tr
+        di_sum = self.plus_di + self.minus_di
+        dx = 100.0 * abs(self.plus_di - self.minus_di) / di_sum if di_sum > 0 else 0.0
+
+        if self.adx is None:                              # ADX = DX 의 Wilder 평활
+            self._dxs.append(dx)
+            if len(self._dxs) < self.period:
+                return None
+            self.adx = sum(self._dxs) / self.period
+        else:
+            self.adx = (self.adx * (self.period - 1) + dx) / self.period
+        return self.adx
