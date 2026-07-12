@@ -94,9 +94,14 @@ class _SymState:
 class BarStrategy:
     """봉 기반 진입 + 틱 기반 청산 베이스. 진입조건만 서브클래스가 구현."""
 
+    needs_bb: bool = False
+    needs_macd: bool = False
+
     def __init__(self, params: StrategyParams):
         self.p = params
         self._st: dict[str, _SymState] = {}
+        # 성능: 필요한 지표만 갱신(미사용 MACD/Bollinger/ADX 계산 생략). ADX 는 레짐 필터가 켜질 때만.
+        self._needs_adx = params.min_adx > 0 or params.max_adx > 0
 
     def _state(self, symbol: str) -> _SymState:
         if symbol not in self._st:
@@ -122,11 +127,14 @@ class BarStrategy:
         st.last_rsi = st.rsi.update(bar.close)
         st.roll.update(bar.close)
         st.atr_val = st.atr.update(bar.high, bar.low, bar.close)
-        st.macd_hist_prev = st.macd_hist
-        st.macd_hist = st.macd.update(bar.close)
-        st.bb.update(bar.close)
-        st.bb_pct = st.bb.pct_b(bar.close)
-        st.adx_val = st.adx.update(bar.high, bar.low, bar.close)
+        if self.needs_macd:
+            st.macd_hist_prev = st.macd_hist
+            st.macd_hist = st.macd.update(bar.close)
+        if self.needs_bb:
+            st.bb.update(bar.close)
+            st.bb_pct = st.bb.pct_b(bar.close)
+        if self._needs_adx:
+            st.adx_val = st.adx.update(bar.high, bar.low, bar.close)
         st.last_close = bar.close
 
     # ── 워밍업: 과거 봉으로 지표만 채움(신호 없음) ──
@@ -255,6 +263,8 @@ class MomentumStrategy(BarStrategy):
 class BollingerStrategy(BarStrategy):
     """볼린저 평균회귀: 종가가 하단밴드 이탈(%b<0) + RSI 과매도 → 매수."""
 
+    needs_bb = True
+
     def _entry(self, st: _SymState, close: float) -> bool:
         return st.bb_pct is not None and st.last_rsi is not None \
             and st.bb_pct < 0.0 and st.last_rsi <= self.p.rsi_oversold
@@ -265,6 +275,8 @@ class BollingerStrategy(BarStrategy):
 
 class MacdStrategy(BarStrategy):
     """MACD 모멘텀: 히스토그램 상향돌파(음→양) + 단기EMA>장기EMA + RSI 과열 아님 → 매수."""
+
+    needs_macd = True
 
     def _entry(self, st: _SymState, close: float) -> bool:
         if st.macd_hist is None or st.macd_hist_prev is None \
