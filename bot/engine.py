@@ -9,13 +9,14 @@
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import logging
 from datetime import datetime
 
 from .bars import BarBuilder
 from .client import ApiError, TossClient
 from .config import Config, is_kr_symbol, now_kst
-from .marketclock import MarketClock, market_of
+from .marketclock import MarketClock
 from .notify import Notifier
 from .orders import TERMINAL, OrderTracker
 from .pricing import is_regular_session, limit_price
@@ -121,10 +122,8 @@ class Engine:
 
     async def _sleep(self, timeout: float) -> None:
         """다음 주기까지 대기하되 stop 시 즉시 깨어남 — 타임아웃 시 내부 태스크를 취소(누수 방지)."""
-        try:
+        with contextlib.suppress(TimeoutError):
             await asyncio.wait_for(self._stop.wait(), timeout=max(timeout, 0.1))
-        except asyncio.TimeoutError:
-            pass
 
     # ── 트레이딩 루프: 봉마감 진입 + 틱 청산 ──
     async def _trading_loop(self) -> None:

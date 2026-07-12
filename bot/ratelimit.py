@@ -12,8 +12,8 @@ from __future__ import annotations
 
 import asyncio
 import time
+from collections.abc import Callable
 from datetime import time as dtime
-from typing import Callable
 
 from .config import now_kst
 

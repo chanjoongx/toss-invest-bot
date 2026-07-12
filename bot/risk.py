@@ -86,9 +86,9 @@ class RiskGuard:
         if sig.order_amount is not None and sig.order_amount > limit:
             return False, f"1회 주문금액 상한 초과({sig.order_amount} {currency} > {limit})"
 
-        if sig.side == "BUY" and sig.quantity is not None:
-            if position_shares + sig.quantity > self._cfg.max_shares_per_symbol:
-                return False, f"종목당 보유수량 상한 초과({self._cfg.max_shares_per_symbol})"
+        if (sig.side == "BUY" and sig.quantity is not None
+                and position_shares + sig.quantity > self._cfg.max_shares_per_symbol):
+            return False, f"종목당 보유수량 상한 초과({self._cfg.max_shares_per_symbol})"
 
         return True, "ok"
 

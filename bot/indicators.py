@@ -46,6 +46,7 @@ class RSI:
             self._avg_gain = sum(self._gains) / self.period
             self._avg_loss = sum(self._losses) / self.period
         else:
+            assert self._avg_loss is not None  # _avg_gain 과 항상 함께 설정됨(타입 좁힘용)
             self._avg_gain = (self._avg_gain * (self.period - 1) + gain) / self.period
             self._avg_loss = (self._avg_loss * (self.period - 1) + loss) / self.period
         if self._avg_loss == 0:
@@ -86,7 +87,7 @@ class Rolling:
         self.size = size
         self.buf: deque[float] = deque(maxlen=size)
 
-    def update(self, x: float) -> "Rolling":
+    def update(self, x: float) -> Rolling:
         self.buf.append(x)
         return self
 

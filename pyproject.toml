@@ -1,0 +1,64 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "toss-invest-bot"
+version = "0.2.0"
+description = "토스증권 Open API 기반 개인용 퀀트 자동매매 봇 (KR+US, 1분봉 능동매매)"
+readme = "README.md"
+requires-python = ">=3.11"
+license = { text = "MIT" }
+authors = [{ name = "chanjoongx" }]
+keywords = ["trading", "quant", "toss", "algotrading", "backtest", "asyncio"]
+dependencies = [
+    "httpx>=0.27",
+    "python-dotenv>=1.0",
+    "tzdata>=2024.1",
+]
+
+[project.optional-dependencies]
+dev = [
+    "pytest>=8.0",
+    "ruff>=0.6",
+    "mypy>=1.10",
+]
+
+[project.urls]
+Repository = "https://github.com/chanjoongx/toss-invest-bot"
+
+[project.scripts]
+toss-bot = "run:main"
+
+[tool.setuptools]
+packages = ["bot"]
+py-modules = ["run"]
+
+# ── Ruff (lint + import order) ────────────────────────────────────────────────
+[tool.ruff]
+line-length = 120
+target-version = "py311"
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "UP", "B", "C4", "SIM", "RUF"]
+# E501(줄 길이): 한글 주석이 많아 폭이 넓음 — 포매터에 맡기고 린트에선 무시.
+# RUF001-003: 한글/전각 문자를 '헷갈리는 유니코드'로 오탐 → 무시.
+ignore = ["E501", "RUF001", "RUF002", "RUF003"]
+
+[tool.ruff.lint.isort]
+known-first-party = ["bot"]
+
+# ── mypy (실용적 타입 체크 — strict 아님) ─────────────────────────────────────
+[tool.mypy]
+python_version = "3.11"
+ignore_missing_imports = true
+check_untyped_defs = true
+warn_redundant_casts = true
+warn_unused_ignores = true
+no_implicit_optional = true
+files = ["bot"]
+
+# ── pytest ────────────────────────────────────────────────────────────────────
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-q"

@@ -136,6 +136,8 @@ class BarStrategy:
         st.max_since_entry = max(st.max_since_entry, price)
         vol = self._volatility(price, st)
         entry = st.entry_price
+        if entry is None:            # 바로 위 set_entry 로 항상 설정됨 — 방어적 타입 좁힘
+            return []
         reason = None
         if price >= entry + self.p.tp_k * vol:
             reason = f"익절 +{(price-entry)/entry*100:.2f}%"
@@ -186,8 +188,9 @@ class MomentumStrategy(BarStrategy):
     def _entry(self, st: _SymState, close: float) -> bool:
         if st.last_rsi is None or st.ema_fast.value is None or st.ema_slow.value is None:
             return False
+        hi = st.roll.high()
         uptrend = st.ema_fast.value > st.ema_slow.value
-        breakout = st.roll.high() is not None and close >= st.roll.high()
+        breakout = hi is not None and close >= hi
         return uptrend and breakout and st.last_rsi < self.p.rsi_overbought
 
     def _entry_reason(self, st: _SymState, close: float) -> str:

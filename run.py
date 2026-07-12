@@ -10,6 +10,7 @@
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import logging
 import signal
 import sys
@@ -37,9 +38,12 @@ async def _accounts(cfg: Config) -> None:
 async def _discover(cfg: Config) -> None:
     sym = cfg.watch_symbols[0] if cfg.watch_symbols else "005930"
     async with TossClient(cfg) as c:
-        print("── /api/v1/prices ──");   print(await c.get_prices([sym]))
-        print("── /api/v1/holdings ──"); print(await c.get_holdings())
-        print("── /api/v1/buying-power ──"); print(await c.get_buying_power())
+        print("── /api/v1/prices ──")
+        print(await c.get_prices([sym]))
+        print("── /api/v1/holdings ──")
+        print(await c.get_holdings())
+        print("── /api/v1/buying-power ──")
+        print(await c.get_buying_power())
 
 
 async def _notify(cfg: Config) -> None:
@@ -75,10 +79,9 @@ async def _run(cfg: Config) -> None:
     engine = Engine(cfg)
     loop = asyncio.get_running_loop()
     for s in (signal.SIGINT, signal.SIGTERM):
-        try:
+        # Windows 일부 시그널 미지원 → KeyboardInterrupt 로 처리
+        with contextlib.suppress(NotImplementedError):
             loop.add_signal_handler(s, engine.stop)
-        except NotImplementedError:
-            pass  # Windows 일부 시그널 미지원 → KeyboardInterrupt 로 처리
     try:
         await engine.run()
     finally:

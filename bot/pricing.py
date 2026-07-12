@@ -68,4 +68,4 @@ def limit_price(symbol: str, ref_price: float, side: str, slip_ticks: int = 0):
 
 def is_regular_session(session_name: str | None) -> bool:
     """세션명이 정규장인지. 정규장이면 시장가 그대로, 그 외(프리/애프터/데이)는 지정가 전환."""
-    return bool(session_name) and "regular" in session_name.lower()
+    return session_name is not None and "regular" in session_name.lower()
