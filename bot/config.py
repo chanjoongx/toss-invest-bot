@@ -76,6 +76,9 @@ class Config:
     # 시간외(프리/애프터/데이마켓)에선 시장가가 거부될 수 있어 지정가로 전환. 호가단위 자동 반올림.
     extended_use_limit: bool = field(default_factory=lambda: _bool("EXTENDED_USE_LIMIT", True))
     limit_slip_ticks: int = field(default_factory=lambda: _int("LIMIT_SLIP_TICKS", 0))
+    # 장 마감 전 자동청산 (기본 off): 현재 세션 종료 N분 전 보유분을 시장가로 정리(밤샘 갭 위험 회피)
+    eod_flatten: bool = field(default_factory=lambda: _bool("EOD_FLATTEN", False))
+    eod_flatten_minutes: float = field(default_factory=lambda: _float("EOD_FLATTEN_MINUTES", 5.0))
 
     # 알림 (셋 중 설정된 것 자동 선택: slack > discord > telegram > console)
     slack_webhook_url: str = field(default_factory=lambda: os.getenv("SLACK_WEBHOOK_URL", ""))

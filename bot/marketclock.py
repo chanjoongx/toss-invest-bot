@@ -86,3 +86,13 @@ class MarketClock:
         if sess not in self._allowed[market]:
             return False, f"{sess}(비허용세션)"
         return True, sess
+
+    async def minutes_to_close(self, symbol: str) -> float | None:
+        """현재 세션 종료까지 남은 분. 세션 밖이면 None. (EOD 자동청산 판정용)"""
+        market = market_of(symbol)
+        await self._ensure(market)
+        now = now_kst()
+        for _name, s, e in self._windows[market]:
+            if s <= now <= e:
+                return (e - now).total_seconds() / 60.0
+        return None

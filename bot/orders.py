@@ -29,6 +29,8 @@ class OrderRecord:
     avg_fill: float | None = None
     client_order_id: str | None = None
     terminal_notified: bool = False
+    last_recorded_qty: int = 0     # 원장에 이미 기록한 누적 체결수량(부분체결 증분 기록용)
+    realized_pnl: float = 0.0      # 이 주문으로 누적 실현손익(SELL)
 
     @property
     def open(self) -> bool:
@@ -58,7 +60,10 @@ class OrderTracker:
             self._orders[oid] = OrderRecord(
                 oid, order_dict.get("symbol", ""), order_dict.get("side", ""),
                 int(_num(order_dict.get("quantity", 0))))
-        return self.update(order_dict)
+        rec = self.update(order_dict)
+        if rec is not None:
+            rec.last_recorded_qty = rec.filled_qty   # 기존 체결분은 이미 holdings 반영 — 재기록 방지
+        return rec
 
     def update(self, order_dict: dict) -> OrderRecord | None:
         """get_order 결과(result)로 상태/체결 갱신. 갱신된 레코드 반환."""

@@ -174,6 +174,13 @@ class Engine:
             return
         eff = self._effective_held(symbol)
         cur = self._currency(symbol, q.get("currency"))
+        # 장 마감 임박 시 자동청산(옵션): 세션 종료 N분 전 보유분을 시장가 정리(밤샘 갭 위험 회피)
+        if eff > 0 and self.cfg.eod_flatten:
+            mins = await self.clock.minutes_to_close(symbol)
+            if mins is not None and mins <= self.cfg.eod_flatten_minutes:
+                await self._execute(Signal(symbol, "SELL", "MARKET", quantity=eff, reason="EOD 자동청산"),
+                                    q["price"], cur)
+                return
         bar = self._bars[symbol].update(q["price"], q["ts"])
         if bar is not None:                                   # 봉 마감 → 진입 평가
             for sig in self.strategy.on_bar(symbol, bar, eff):
@@ -315,18 +322,34 @@ class Engine:
             except ApiError as e:
                 log.warning("주문 조회 실패 %s: %s", oid, e)
                 continue
-            if rec and rec.status in TERMINAL and not rec.terminal_notified:
+            if rec is None:
+                continue
+            await self._record_fills(rec)               # 부분/전체 체결 증분 원장 기록
+            if rec.status in TERMINAL and not rec.terminal_notified:
                 rec.terminal_notified = True
                 await self._on_terminal(rec)
 
+    async def _record_fills(self, rec) -> None:
+        """부분체결 포함 새로 체결된 증분(delta)만 원장에 기록. 부분→취소도 체결분 정확 반영."""
+        delta = rec.filled_qty - rec.last_recorded_qty
+        if delta <= 0:
+            return
+        realized = self.ledger.record_fill(rec.symbol, rec.side, delta, rec.avg_fill or 0.0)
+        rec.last_recorded_qty = rec.filled_qty
+        rec.realized_pnl += realized
+        if rec.side == "BUY" and rec.avg_fill:
+            self.strategy.set_entry(rec.symbol, rec.avg_fill)       # 실체결 평단으로 보정(부분체결도)
+        if rec.status not in TERMINAL:                              # 부분체결 통지(완료는 _on_terminal)
+            pnl = f" 실현 {realized:+.0f}" if rec.side == "SELL" else ""
+            await self.notify.send(
+                f"부분체결 {rec.side} {rec.symbol} +{delta}주(누적 {rec.filled_qty}/{rec.qty}) @ {rec.avg_fill}{pnl}",
+                "info", dedup_key=f"partial-{rec.symbol}", dedup_sec=5)
+
     async def _on_terminal(self, rec) -> None:
         if rec.status == "FILLED":
-            realized = self.ledger.record_fill(rec.symbol, rec.side, rec.filled_qty, rec.avg_fill or 0.0)
-            if rec.side == "BUY" and rec.avg_fill:
-                self.strategy.set_entry(rec.symbol, rec.avg_fill)   # 실체결 평단 보정
-            elif rec.side == "SELL":
+            if rec.side == "SELL":
                 self.strategy.clear(rec.symbol)
-            pnl = f" 실현 {realized:+.0f}" if rec.side == "SELL" else ""
+            pnl = f" 실현 {rec.realized_pnl:+.0f}" if rec.side == "SELL" else ""
             await self.notify.send(
                 f"체결완료 {rec.side} {rec.symbol} {rec.filled_qty}주 @ {rec.avg_fill}{pnl}", "info")
         else:
