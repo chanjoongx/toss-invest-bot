@@ -6,6 +6,7 @@
   python run.py discover   # 주요 응답 원형 출력 (필드명 확인용)
   python run.py notify     # 알림(슬랙/디스코드/텔레그램) + 하트비트 동작 테스트
   python run.py backtest SYMBOL [interval] [count]   # 전략 백테스트 (예: backtest 005930 1m 500)
+  python run.py optimize SYMBOL [interval] [count]   # train/test 파라미터 탐색 (과최적화 점검)
 """
 from __future__ import annotations
 
@@ -20,6 +21,7 @@ from bot.client import TossClient
 from bot.config import Config
 from bot.engine import Engine
 from bot.notify import Notifier
+from bot.optimize import format_opt, grid_search
 from bot.strategy import build_strategy, build_strategy_params
 
 logging.basicConfig(
@@ -71,8 +73,31 @@ async def _backtest(cfg: Config) -> None:
     if len(bars) < params.window + params.atr_period + 5:
         print(f"봉이 부족합니다({len(bars)}개). count 를 늘리거나 다른 종목을 시도하세요.")
         return
-    rep = simulate(bars, build_strategy(params), symbol=symbol, lot=params.lot)
+    rep = simulate(bars, build_strategy(params), symbol=symbol, lot=params.lot, interval=interval)
     print(format_report(symbol, params.name, len(bars), rep))
+
+
+async def _optimize(cfg: Config) -> None:
+    if len(sys.argv) < 3:
+        print("사용법: python run.py optimize SYMBOL [interval=1m] [count=1000]")
+        return
+    symbol = sys.argv[2]
+    interval = sys.argv[3] if len(sys.argv) > 3 else "1m"
+    count = int(sys.argv[4]) if len(sys.argv) > 4 else 1000
+    base = build_strategy_params()
+    grid = ({"entry_z": [1.0, 1.5, 2.0], "tp_k": [1.0, 1.5, 2.0, 2.5], "sl_k": [0.8, 1.0, 1.5]}
+            if base.name == "reversion"
+            else {"tp_k": [1.0, 1.5, 2.0, 2.5], "sl_k": [0.8, 1.0, 1.5], "trail_k": [1.0, 1.5, 2.0]})
+    async with TossClient(cfg) as c:
+        bars = await fetch_bars(c, symbol, interval, count)
+    if len(bars) < 2 * (base.window + base.atr_period + 5):
+        print(f"봉이 부족합니다({len(bars)}개). train/test 분할엔 더 많은 count 가 필요합니다.")
+        return
+    results = grid_search(bars, grid, base=base, symbol=symbol, interval=interval)
+    print(format_opt(results, list(grid)))
+    best = results[0]
+    print(f"\n최적(train Sharpe {best.score:.2f}) → test 구간 검증:")
+    print(format_report(symbol, base.name, len(bars), best.test))
 
 
 async def _run(cfg: Config) -> None:
@@ -92,7 +117,7 @@ def main() -> None:
     cfg = Config()
     cmd = sys.argv[1] if len(sys.argv) > 1 else "run"
     coro = {"accounts": _accounts, "discover": _discover, "notify": _notify,
-            "backtest": _backtest, "run": _run}.get(cmd)
+            "backtest": _backtest, "optimize": _optimize, "run": _run}.get(cmd)
     if coro is None:
         print(__doc__)
         sys.exit(1)

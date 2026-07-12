@@ -1,89 +1,120 @@
-"""백테스트 — 전략을 캔들(OHLC 봉)에 돌려 성과를 추정. 라이브와 동일한 on_bar/on_price 사용.
+"""백테스트 — 라이브와 동일한 on_bar/on_price 로 캔들을 재생(cadence 불변식 유지).
 
-각 봉마다: on_bar(진입 평가, 종가 체결) → on_price(청산 평가, 종가 기준).
-⚠️ 한계: 체결은 종가·슬리피지 0 가정의 단순 모델(실제는 호가·슬리피지·부분체결 존재).
-백테스트는 로직 검증·파라미터 감(感) 용도이며 라이브 성과를 보장하지 않습니다.
+체결 모델(현실화):
+  - **진입**: 봉 마감(on_bar) 신호 → 그 봉 종가에 체결(+슬리피지 불리).
+  - **청산**: 다음 봉부터 봉내 경로(시가→저가→고가→종가)를 on_price 에 순서대로 먹여
+    손절/익절/트레일링이 봉 안에서 터지는 지점에 체결. 저가를 먼저 밟는다고 가정(보수적:
+    한 봉에서 손절·익절이 모두 가능하면 손절 우선).
+  - 왕복 수수료(fee) + 슬리피지(slippage_bps) 반영.
+  - 포지션 사이징: 'fixed'(자본 전액) | 'risk'(ATR 손절폭 기준 자본의 risk_pct 만 리스크).
+
+⚠️ 한계: 단일 종목·단일 포지션·롱온리. 유동성/부분체결/호가큐는 모델링하지 않는다.
+백테스트는 로직 검증·파라미터 탐색용이며 라이브 성과를 보장하지 않는다.
 """
 from __future__ import annotations
 
-import statistics
+from dataclasses import dataclass
 
+from . import metrics
 from .bars import Bar
 from .strategy import BarStrategy
 
 
-def simulate(bars: list[Bar], strategy: BarStrategy, *, symbol: str = "BT",
-             lot: int = 1, fee: float = 0.00015) -> dict:
-    """OHLC 봉 리스트를 순서대로 전략에 먹여 롱온리 매매를 시뮬레이션."""
-    held = 0
-    avg = 0.0
+@dataclass
+class Trade:
+    entry: float
+    exit: float
+    ret: float        # 자본 대비 순수익률(사이징·수수료 반영)
+    gross: float      # 가격 총수익률(entry→exit)
+    reason: str
+    bars_held: int
+
+
+@dataclass
+class BacktestResult:
+    trades: list[Trade]
+    equity_curve: list[float]
+    stats: metrics.PerfStats
+
+
+def _intrabar_path(bar: Bar) -> list[float]:
+    """봉내 가격 경로(롱 보수적): 시가 → 저가 → 고가 → 종가."""
+    return [bar.open, bar.low, bar.high, bar.close]
+
+
+def _position_fraction(sizing: str, risk_pct: float, entry: float, atr: float, sl_k: float) -> float:
+    """진입 시 자본 대비 투입 비중(0..1). risk 모드는 손절폭으로 자본의 risk_pct 만 리스크에 노출."""
+    if sizing != "risk" or risk_pct <= 0:
+        return 1.0
+    stop_dist = sl_k * atr
+    if stop_dist <= 0 or entry <= 0:
+        return 1.0
+    return max(0.0, min(1.0, risk_pct / (stop_dist / entry)))
+
+
+def simulate(
+    bars: list[Bar], strategy: BarStrategy, *, symbol: str = "BT", lot: int = 1,
+    fee: float = 0.00015, slippage_bps: float = 0.0, sizing: str = "fixed",
+    risk_pct: float = 0.0, interval: str = "1m",
+) -> BacktestResult:
+    """OHLC 봉 리스트를 전략에 재생해 롱온리 매매를 시뮬레이션한다."""
+    slip = slippage_bps / 1e4
     equity = 1.0
     curve: list[float] = []
-    trades: list[dict] = []
-    open_t: dict | None = None
+    trades: list[Trade] = []
+    held = 0
+    entry_px = 0.0
+    entry_frac = 1.0
+    entry_bar = 0
+    held_bar_count = 0
 
-    def fill_buy(px: float, q: int, reason: str):
-        nonlocal held, avg, open_t
-        avg = (avg * held + px * q) / (held + q)
-        held += q
-        strategy.set_entry(symbol, avg)            # 실체결 평단으로 보정(라이브와 동일)
-        open_t = {"entry": px, "entry_reason": reason}
+    for i, bar in enumerate(bars):
+        # (A) 보유 중이면 이 봉 경로로 청산 평가 — 지표는 직전 봉 기준(라이브와 동일).
+        if held > 0:
+            for px in _intrabar_path(bar):
+                sigs = strategy.on_price(symbol, px, held)
+                if sigs and sigs[0].side == "SELL":
+                    exit_px = px * (1 - slip)              # 매도 슬리피지 불리
+                    gross = exit_px / entry_px - 1
+                    ret = entry_frac * (gross - 2 * fee)   # 왕복 수수료
+                    equity *= 1 + ret
+                    trades.append(Trade(entry_px, exit_px, ret, gross, sigs[0].reason, i - entry_bar))
+                    held = 0
+                    break
 
-    def fill_sell(px: float, reason: str):
-        nonlocal held, avg, equity, open_t
-        ret_net = (px - avg) / avg - 2 * fee
-        equity *= (1 + ret_net)
-        trades.append({**(open_t or {}), "exit": px, "exit_reason": reason, "ret": ret_net})
-        held, avg, open_t = 0, 0.0, None
-
-    for bar in bars:
+        # (B) 봉 마감: 지표 갱신 + (무포지션→진입 평가 / 보유→hold_bars 증가).
         for sig in strategy.on_bar(symbol, bar, held):
-            if sig.side == "BUY":
-                fill_buy(bar.close, sig.quantity or lot, sig.reason)
-        for sig in strategy.on_price(symbol, bar.close, held):
-            if sig.side == "SELL" and held > 0:
-                fill_sell(bar.close, sig.reason)
-        curve.append(equity * (1 + (bar.close - avg) / avg - fee) if held > 0 else equity)
+            if sig.side == "BUY" and held == 0:
+                entry_px = bar.close * (1 + slip)          # 매수 슬리피지 불리
+                st = strategy._state(symbol)
+                entry_frac = _position_fraction(sizing, risk_pct, entry_px, st.atr_val or 0.0, strategy.p.sl_k)
+                strategy.set_entry(symbol, entry_px)
+                held = sig.quantity or lot
+                entry_bar = i
 
-    return _summarize(trades, curve, equity)
+        # (C) 자본곡선: 보유분은 미실현 반영(수수료 한쪽만 근사).
+        if held > 0:
+            curve.append(equity * (1 + entry_frac * (bar.close / entry_px - 1 - fee)))
+            held_bar_count += 1
+        else:
+            curve.append(equity)
 
-
-def _summarize(trades: list[dict], curve: list[float], equity: float) -> dict:
-    n = len(trades)
-    wins = sum(1 for t in trades if t["ret"] > 0)
-    rets = [t["ret"] for t in trades]
-    peak, mdd = -1e18, 0.0
-    for e in curve:
-        peak = max(peak, e)
-        if peak > 0:
-            mdd = min(mdd, e / peak - 1)
-    return {
-        "trades": n,
-        "win_rate": (wins / n) if n else 0.0,
-        "total_return": equity - 1,
-        "avg_return": statistics.mean(rets) if rets else 0.0,
-        "best": max(rets) if rets else 0.0,
-        "worst": min(rets) if rets else 0.0,
-        "max_drawdown": mdd,
-        "detail": trades,
-    }
+    stats = metrics.summarize(
+        trade_returns=[t.ret for t in trades],
+        equity_curve=curve or [1.0],
+        ppy=metrics.periods_per_year(interval),
+        exposure=held_bar_count / len(bars) if bars else 0.0,
+    )
+    return BacktestResult(trades, curve, stats)
 
 
-def format_report(symbol: str, params_name: str, n_bars: int, rep: dict) -> str:
-    lines = [
-        f"━━ 백테스트: {symbol} · 전략={params_name} · 봉 {n_bars}개 ━━",
-        f"  체결 트레이드 : {rep['trades']}",
-        f"  승률          : {rep['win_rate']*100:.1f}%",
-        f"  총수익(복리)  : {rep['total_return']*100:+.2f}%",
-        f"  평균/트레이드 : {rep['avg_return']*100:+.3f}%",
-        f"  최고 / 최악   : {rep['best']*100:+.2f}% / {rep['worst']*100:+.2f}%",
-        f"  최대낙폭(MDD) : {rep['max_drawdown']*100:.2f}%",
-    ]
-    if rep["trades"]:
-        lines.append("  최근 트레이드(최대 8개):")
-        for t in rep["detail"][-8:]:
-            lines.append(f"    {t['entry']:.4g} → {t['exit']:.4g}  "
-                         f"{t['ret']*100:+.2f}%  [{t.get('exit_reason','')}]")
+def format_report(symbol: str, strategy_name: str, n_bars: int, result: BacktestResult) -> str:
+    """백테스트 결과를 사람이 읽는 리포트 문자열로."""
+    lines = [metrics.format_stats(f"백테스트 {symbol} · {strategy_name} · 봉 {n_bars}개", result.stats)]
+    if result.trades:
+        lines.append("  최근 트레이드(최대 8건):")
+        for t in result.trades[-8:]:
+            lines.append(f"    {t.entry:.4g} → {t.exit:.4g}  {t.ret * 100:+.2f}%  [{t.reason}] {t.bars_held}봉")
     else:
         lines.append("  (조건 충족 진입이 없었습니다 — 파라미터/기간을 조정해 보세요)")
     return "\n".join(lines)
