@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "toss-invest-bot"
-version = "0.2.0"
+version = "0.3.0"
 description = "토스증권 Open API 기반 개인용 퀀트 자동매매 봇 (KR+US, 1분봉 능동매매)"
 readme = "README.md"
 requires-python = ">=3.11"

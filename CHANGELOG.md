@@ -3,6 +3,18 @@
 모든 주목할 만한 변경을 이 파일에 기록합니다.
 형식은 [Keep a Changelog](https://keepachangelog.com/ko/1.1.0/), 버전은 [SemVer](https://semver.org/lang/ko/)를 따릅니다.
 
+## [0.3.0] - 2026-07-12
+
+퀀트 알고리즘 확장 — 지표·전략·필터·강건성 검증.
+
+### Added
+- **지표**: MACD, Bollinger Bands(%b), Wilder ADX/DMI(+DI/−DI) — 스트리밍.
+- **전략**: `bollinger`(%b 하단이탈), `macd`(히스토그램 상향돌파) — 총 4종.
+- **진입 필터**(모든 전략 공통, 기본 비활성): ADX 레짐(`MIN_ADX`/`MAX_ADX`), 변동성 밴드(`MIN_ATR_PCT`/`MAX_ATR_PCT`).
+- **브레이크이븐 청산**(`BREAKEVEN_K`): 이익 확보 후 손절선을 진입가로 상향.
+- **강건성 검증** `bot/validate.py`: 워크포워드(rolling OOS) + 몬테카를로 트레이드 부트스트랩. `run.py walkforward`.
+- 테스트 +21 (지표·전략·필터·브레이크이븐·검증), 총 117개.
+
 ## [0.2.0] - 2026-07-12
 
 프로덕션 정비 — 퀀트 워크플로우로 끌어올리기.

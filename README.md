@@ -100,10 +100,13 @@ python run.py                         # 봇 실행 (DRY_RUN=true 권장)
 - **청산은 매 틱(현재가)** 평가 → 손절·트레일링이 빠르게 반응
 - 변동성은 **ATR**(평균 진폭)로 측정 → 종목/장 상황에 자동 적응
 
-`bot/strategy.py` 의 **롱온리** 전략 2종:
+`bot/strategy.py` 의 **롱온리** 전략 4종 (`STRATEGY=`):
 - **reversion(평균회귀)** — 종가가 평균 대비 `ENTRY_Z` 표준편차 이상 하락 + RSI 과매도 → 매수
 - **momentum(돌파)** — 단기EMA>장기EMA + 윈도우 신고가 돌파 + RSI 과열 아님 → 매수
-- **공통 청산** — ATR 기반 **익절(TP_K)·손절(SL_K)** + **트레일링(TRAIL_K)** + **타임스톱(MAX_HOLD_BARS)**
+- **bollinger** — 종가가 볼린저 하단밴드 이탈(%b<0) + RSI 과매도 → 매수
+- **macd** — MACD 히스토그램 상향돌파(음→양) + 상승추세 + RSI 과열 아님 → 매수
+- **공통 청산** — ATR 기반 **익절(TP_K)·손절(SL_K)** + **트레일링(TRAIL_K)** + **타임스톱(MAX_HOLD_BARS)** + (선택) **브레이크이븐(BREAKEVEN_K)**
+- **진입 필터(선택)** — ADX 레짐(`MIN_ADX`/`MAX_ADX`) + 변동성 밴드(`MIN_ATR_PCT`/`MAX_ATR_PCT`)로 불리한 국면 회피. 기본 비활성.
 - 모든 파라미터 `.env` 조정. 기동 시 과거 1분봉으로 지표를 **워밍업**해 바로 동작.
 
 > ⚠️ 검증된 **위험관리 골격**이지 수익 보장 로직이 아닙니다. 백테스트로 파라미터를 맞추고 본인 엣지로 교체하세요.
@@ -112,12 +115,15 @@ python run.py                         # 봇 실행 (DRY_RUN=true 권장)
 ```bash
 python run.py backtest 005930 1m 500      # 성과지표 리포트(아래 '지표 용어' 참고)
 python run.py optimize 005930 1m 2000     # train(70%) 그리드서치 → test(30%) 검증
+python run.py walkforward 005930 1m 3000  # 워크포워드 OOS + 몬테카를로 강건성
 ```
 - **현실적 체결 모델** — 진입은 봉 마감(종가+슬리피지), 청산은 **봉내 경로(시가→저가→고가→종가)** 를
   `on_price` 에 먹여 손절/익절이 봉 안에서 터지는 지점에 체결(보수적으로 저가 먼저). 왕복 수수료·슬리피지(`BACKTEST_SLIPPAGE_BPS`) 반영.
 - **성과지표**(`bot/metrics.py`) — Sharpe·Sortino·Calmar·최대낙폭(+지속)·Profit Factor·Expectancy·노출도.
 - **과최적화 점검** — `optimize` 는 시간순 train/test 로 나눠 in-sample 최적값이 out-of-sample 에서도
   버티는지 보여줍니다. **train 만 좋고 test 가 무너지면 과최적화 신호**.
+- **강건성 검증**(`bot/validate.py`) — `walkforward` 는 여러 창의 **out-of-sample** 성과를 이어붙여 시간
+  안정성을, **몬테카를로**(트레이드 부트스트랩)는 최종수익·낙폭 분포와 수익확률을 보여줍니다(엣지가 운인지 판별).
 - 라이브도 폴링 현재가를 1분봉으로 집계해 **동일한 `on_bar`/`on_price`** 로 평가 → 진입 캐던스 일치.
   (백테스트는 단일종목·단일포지션·부분체결 미반영 — 라이브 성과 보장 아님.)
 

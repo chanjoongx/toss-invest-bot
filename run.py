@@ -7,6 +7,7 @@
   python run.py notify     # 알림(슬랙/디스코드/텔레그램) + 하트비트 동작 테스트
   python run.py backtest SYMBOL [interval] [count]   # 전략 백테스트 (예: backtest 005930 1m 500)
   python run.py optimize SYMBOL [interval] [count]   # train/test 파라미터 탐색 (과최적화 점검)
+  python run.py walkforward SYMBOL [interval] [count] # 워크포워드 OOS + 몬테카를로 강건성
 """
 from __future__ import annotations
 
@@ -25,6 +26,7 @@ from bot.logging_setup import setup_logging
 from bot.notify import Notifier
 from bot.optimize import format_opt, grid_search
 from bot.strategy import build_strategy, build_strategy_params
+from bot.validate import format_monte_carlo, format_walk_forward, monte_carlo, walk_forward
 
 log = logging.getLogger("run")
 
@@ -99,6 +101,32 @@ async def _optimize(cfg: Config) -> None:
     print(format_report(symbol, base.name, len(bars), best.test))
 
 
+async def _walkforward(cfg: Config) -> None:
+    if len(sys.argv) < 3:
+        print("사용법: python run.py walkforward SYMBOL [interval=1m] [count=3000]")
+        return
+    symbol = sys.argv[2]
+    interval = sys.argv[3] if len(sys.argv) > 3 else "1m"
+    count = int(sys.argv[4]) if len(sys.argv) > 4 else 3000
+    base = build_strategy_params()
+    grid = ({"entry_z": [1.0, 1.5, 2.0], "tp_k": [1.0, 1.5, 2.0], "sl_k": [0.8, 1.0, 1.5]}
+            if base.name == "reversion"
+            else {"tp_k": [1.0, 1.5, 2.0], "sl_k": [0.8, 1.0, 1.5], "trail_k": [1.0, 1.5, 2.0]})
+    async with TossClient(cfg) as c:
+        bars = await fetch_bars(c, symbol, interval, count)
+    wf = walk_forward(bars, grid, base=base, symbol=symbol, interval=interval,
+                      slippage_bps=cfg.backtest_slippage_bps)
+    if wf is None:
+        print("봉이 부족합니다. count 를 늘리세요.")
+        return
+    print(format_walk_forward(symbol, wf))
+    full = simulate(bars, build_strategy(base), symbol=symbol, interval=interval,
+                    slippage_bps=cfg.backtest_slippage_bps)
+    mc = monte_carlo([t.ret for t in full.trades], n_sims=1000, seed=0)
+    print()
+    print(format_monte_carlo(mc) if mc else "(트레이드가 없어 몬테카를로 생략)")
+
+
 async def _run(cfg: Config) -> None:
     engine = Engine(cfg)
     loop = asyncio.get_running_loop()
@@ -117,7 +145,8 @@ def main() -> None:
     setup_logging(cfg.log_format, run_id=uuid.uuid4().hex[:8])
     cmd = sys.argv[1] if len(sys.argv) > 1 else "run"
     coro = {"accounts": _accounts, "discover": _discover, "notify": _notify,
-            "backtest": _backtest, "optimize": _optimize, "run": _run}.get(cmd)
+            "backtest": _backtest, "optimize": _optimize,
+            "walkforward": _walkforward, "run": _run}.get(cmd)
     if coro is None:
         print(__doc__)
         sys.exit(1)
