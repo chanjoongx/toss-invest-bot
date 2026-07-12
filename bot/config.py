@@ -30,6 +30,11 @@ def _int(name: str, default: int) -> int:
     return int(raw) if raw not in (None, "") else default
 
 
+def _float(name: str, default: float) -> float:
+    raw = os.getenv(name)
+    return float(raw) if raw not in (None, "") else default
+
+
 def _symbols(name: str) -> list[str]:
     raw = os.getenv(name, "")
     return [s.strip() for s in raw.split(",") if s.strip()]
@@ -56,6 +61,14 @@ class Config:
     per_symbol_cooldown_sec: float = field(default_factory=lambda: float(_int("PER_SYMBOL_COOLDOWN_SEC", 5)))
     max_shares_per_symbol: int = field(default_factory=lambda: _int("MAX_SHARES_PER_SYMBOL", 10))
 
+    # 일일 실현손실 정지 (0=비활성, 통화별). 손실이 이 값 이상이면 신규 진입만 중단(청산은 계속).
+    max_daily_loss_krw: int = field(default_factory=lambda: _int("MAX_DAILY_LOSS_KRW", 0))
+    max_daily_loss_usd: int = field(default_factory=lambda: _int("MAX_DAILY_LOSS_USD", 0))
+    # 포지션 사이징: fixed(STRATEGY_LOT 고정) | risk(ATR 손절폭 기준 1회 위험예산으로 수량 산정)
+    position_sizing: str = field(default_factory=lambda: os.getenv("POSITION_SIZING", "fixed"))
+    risk_per_trade_krw: int = field(default_factory=lambda: _int("RISK_PER_TRADE_KRW", 0))
+    risk_per_trade_usd: int = field(default_factory=lambda: _int("RISK_PER_TRADE_USD", 0))
+
     # 장 운영시간 게이팅 — 허용 세션(쉼표): regularMarket / preMarket / afterMarket / dayMarket
     kr_sessions: list[str] = field(default_factory=lambda: _symbols("KR_SESSIONS") or ["regularMarket"])
     us_sessions: list[str] = field(default_factory=lambda: _symbols("US_SESSIONS") or ["regularMarket"])
@@ -73,6 +86,11 @@ class Config:
     # 외부 dead-man's-switch (healthchecks.io 등) 핑 URL. 핑이 끊기면 외부 서비스가 알림.
     heartbeat_url: str = field(default_factory=lambda: os.getenv("HEARTBEAT_URL", ""))
     heartbeat_interval_sec: float = field(default_factory=lambda: float(_int("HEARTBEAT_INTERVAL_SEC", 300)))
+
+    # 백테스트 현실화(슬리피지 bps) — 라이브엔 영향 없음
+    backtest_slippage_bps: float = field(default_factory=lambda: _float("BACKTEST_SLIPPAGE_BPS", 0.0))
+    # 로깅 포맷 (text|json)
+    log_format: str = field(default_factory=lambda: os.getenv("LOG_FORMAT", "text"))
 
     # HTTP
     request_timeout_sec: float = 10.0

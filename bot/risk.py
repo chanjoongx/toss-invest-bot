@@ -4,6 +4,7 @@
 - 1회 주문 명목금액 상한 (통화별: KRW / USD)
 - 종목당 보유수량(노출) 상한
 - 종목별 연속주문 쿨다운
+- 일일 실현손실 限 — 손실이 한도 이상이면 신규 진입만 중단(청산은 계속; 0=비활성)
 - KILL 파일 존재 시 전체 매매 즉시 중단(kill switch)
 """
 from __future__ import annotations
@@ -59,8 +60,9 @@ class RiskGuard:
         return KILL_FILE.exists()
 
     def check(self, sig: Signal, ref_price: float, position_shares: int,
-              currency: str = "KRW") -> tuple[bool, str]:
-        """주문 허용 여부 판정. (ok, reason). currency 로 명목금액 한도를 선택."""
+              currency: str = "KRW", daily_realized: float = 0.0) -> tuple[bool, str]:
+        """주문 허용 여부 판정. (ok, reason). currency 로 명목금액/손실 한도를 선택.
+        daily_realized 는 오늘 실현손익(해당 통화) — 일일 손실限 판정에만 쓴다(진입 전용)."""
         self._roll_day()
 
         if self.killed():
@@ -70,6 +72,11 @@ class RiskGuard:
         # (KILL 스위치만 전체를 멈춤)
         if sig.side == "SELL":
             return True, "exit"
+
+        # 일일 실현손실 限 (진입에만) — 손실이 한도 이상이면 신규 진입 정지
+        loss_limit = self._cfg.max_daily_loss_usd if currency == "USD" else self._cfg.max_daily_loss_krw
+        if loss_limit > 0 and daily_realized <= -loss_limit:
+            return False, f"일일 손실限 도달({daily_realized:.0f} {currency} ≤ -{loss_limit})"
 
         if self._orders_today >= self._cfg.max_orders_per_day:
             return False, f"일일 주문 한도 초과({self._cfg.max_orders_per_day})"

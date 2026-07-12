@@ -11,11 +11,13 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import logging
+from dataclasses import replace
 from datetime import datetime
 
 from .bars import BarBuilder
 from .client import ApiError, TossClient
 from .config import Config, is_kr_symbol, now_kst
+from .ledger import LEDGER_FILE, PAPER_LEDGER_FILE, Ledger
 from .marketclock import MarketClock
 from .notify import Notifier
 from .orders import TERMINAL, OrderTracker
@@ -46,8 +48,10 @@ class Engine:
         self.clock = MarketClock(self.client, cfg.kr_sessions, cfg.us_sessions)
         self.orders = OrderTracker()
         self.strategy = strategy or build_strategy()
+        self.ledger = Ledger(path=PAPER_LEDGER_FILE if cfg.dry_run else LEDGER_FILE)
         self.positions: dict[str, int] = {}            # 실보유 수량 (live: holdings 동기화)
         self._bars: dict[str, BarBuilder] = {s: BarBuilder() for s in cfg.watch_symbols}
+        self._ledger_seeded = False
         self._stop = asyncio.Event()
 
     # ── 유효 포지션 = 실보유 + 미체결 잔량 ──
@@ -57,6 +61,18 @@ class Engine:
     @staticmethod
     def _currency(symbol: str, hint: str | None = None) -> str:
         return hint or ("KRW" if is_kr_symbol(symbol) else "USD")
+
+    def _sized_quantity(self, symbol: str, currency: str) -> int:
+        """ATR 손절폭 기준 1회 위험예산으로 매수 수량 산정. 산정 불가 시 STRATEGY_LOT 로 폴백."""
+        budget = self.cfg.risk_per_trade_usd if currency == "USD" else self.cfg.risk_per_trade_krw
+        lot = self.strategy.p.lot
+        if budget <= 0:
+            return lot
+        atr = self.strategy._state(symbol).atr_val
+        stop_dist = (self.strategy.p.sl_k * atr) if atr else 0.0
+        if stop_dist <= 0:
+            return lot
+        return max(1, min(int(budget / stop_dist), self.cfg.max_shares_per_symbol))
 
     # ── 기동 동기화 ──
     async def startup_sync(self) -> None:
@@ -98,12 +114,16 @@ class Engine:
         for h in items:
             sym = h.get("symbol")
             if sym is not None:
-                pos[str(sym)] = int(_num(h.get("quantity")))
-                # 실제 평단으로 전략 진입가 보정
+                q = int(_num(h.get("quantity")))
+                pos[str(sym)] = q
+                # 실제 평단으로 전략 진입가 보정 + (최초 1회) 원장에 원가 시드
                 ap = h.get("averagePurchasePrice")
-                if ap not in (None, "") and pos[str(sym)] > 0:
+                if ap not in (None, "") and q > 0:
                     self.strategy.set_entry(str(sym), _num(ap))
+                    if not self._ledger_seeded:
+                        self.ledger.seed_position(str(sym), q, _num(ap))
         self.positions = pos
+        self._ledger_seeded = True
 
     # ── 시세 파싱 ──
     def _parse_quotes(self, payload) -> dict[str, dict]:
@@ -176,8 +196,14 @@ class Engine:
         if self.orders.has_open(symbol):
             log.debug("미체결 주문 존재 → 스킵 %s", symbol)
             return
-        # 리스크
-        ok, reason = self.risk.check(sig, ref_price, max(self._effective_held(symbol), 0), currency)
+        # 포지션 사이징(옵션): risk 모드면 ATR 손절폭 기준 위험예산으로 매수 수량 산정
+        if sig.side == "BUY" and self.cfg.position_sizing == "risk" and sig.quantity is not None:
+            sized = self._sized_quantity(symbol, currency)
+            if sized != sig.quantity:
+                sig = replace(sig, quantity=sized)
+        # 리스크 (오늘 실현손익 전달 → 일일 손실限 판정)
+        ok, reason = self.risk.check(sig, ref_price, max(self._effective_held(symbol), 0), currency,
+                                     daily_realized=self.ledger.daily_realized(currency))
         if not ok:
             log.info("주문 거부 [%s %s] → %s", sig.side, symbol, reason)
             return
@@ -235,13 +261,15 @@ class Engine:
         log.info("🟡 [DRY_RUN] %s %s qty=%s type=%s %s | %s",
                  sig.side, sig.symbol, sig.quantity, order_type, px_str, sig.reason)
         self.risk.record(sig)
+        realized = self.ledger.record_fill(sig.symbol, sig.side, sig.quantity or 0, ref_price)
         held = self.positions.get(sig.symbol, 0)
         delta = (sig.quantity or 0) * (1 if sig.side == "BUY" else -1)
         self.positions[sig.symbol] = max(held + delta, 0)
         if sig.side == "BUY":
             self.strategy.set_entry(sig.symbol, ref_price)
+        pnl = f" 실현 {realized:+.0f}" if sig.side == "SELL" else ""
         await self.notify.send(
-            f"[모의] {sig.side} {sig.symbol} qty={sig.quantity} {order_type} {px_str} | {sig.reason}", "info",
+            f"[모의] {sig.side} {sig.symbol} qty={sig.quantity} {order_type} {px_str}{pnl} | {sig.reason}", "info",
             dedup_key=f"dry-{sig.symbol}-{sig.side}", dedup_sec=10)
 
     async def _pretrade_ok(self, sig: Signal, ref_price: float, currency: str) -> bool:
@@ -293,12 +321,14 @@ class Engine:
 
     async def _on_terminal(self, rec) -> None:
         if rec.status == "FILLED":
+            realized = self.ledger.record_fill(rec.symbol, rec.side, rec.filled_qty, rec.avg_fill or 0.0)
             if rec.side == "BUY" and rec.avg_fill:
                 self.strategy.set_entry(rec.symbol, rec.avg_fill)   # 실체결 평단 보정
             elif rec.side == "SELL":
                 self.strategy.clear(rec.symbol)
+            pnl = f" 실현 {realized:+.0f}" if rec.side == "SELL" else ""
             await self.notify.send(
-                f"체결완료 {rec.side} {rec.symbol} {rec.filled_qty}주 @ {rec.avg_fill}", "info")
+                f"체결완료 {rec.side} {rec.symbol} {rec.filled_qty}주 @ {rec.avg_fill}{pnl}", "info")
         else:
             await self.notify.send(f"주문 {rec.status} {rec.side} {rec.symbol}", "warn",
                                    dedup_key=f"term-{rec.symbol}", dedup_sec=30)

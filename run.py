@@ -73,7 +73,8 @@ async def _backtest(cfg: Config) -> None:
     if len(bars) < params.window + params.atr_period + 5:
         print(f"봉이 부족합니다({len(bars)}개). count 를 늘리거나 다른 종목을 시도하세요.")
         return
-    rep = simulate(bars, build_strategy(params), symbol=symbol, lot=params.lot, interval=interval)
+    rep = simulate(bars, build_strategy(params), symbol=symbol, lot=params.lot, interval=interval,
+                   slippage_bps=cfg.backtest_slippage_bps)
     print(format_report(symbol, params.name, len(bars), rep))
 
 
@@ -93,7 +94,8 @@ async def _optimize(cfg: Config) -> None:
     if len(bars) < 2 * (base.window + base.atr_period + 5):
         print(f"봉이 부족합니다({len(bars)}개). train/test 분할엔 더 많은 count 가 필요합니다.")
         return
-    results = grid_search(bars, grid, base=base, symbol=symbol, interval=interval)
+    results = grid_search(bars, grid, base=base, symbol=symbol, interval=interval,
+                          slippage_bps=cfg.backtest_slippage_bps)
     print(format_opt(results, list(grid)))
     best = results[0]
     print(f"\n최적(train Sharpe {best.score:.2f}) → test 구간 검증:")

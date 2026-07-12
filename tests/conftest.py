@@ -58,6 +58,8 @@ def make_engine(monkeypatch, tmp_path):
     monkeypatch.setenv("TOSS_CLIENT_SECRET", "test")
     monkeypatch.setattr("bot.risk.STATE_FILE", tmp_path / "risk.json")
     monkeypatch.setattr("bot.risk.KILL_FILE", tmp_path / "KILL")
+    monkeypatch.setattr("bot.engine.LEDGER_FILE", tmp_path / "trades.jsonl")
+    monkeypatch.setattr("bot.engine.PAPER_LEDGER_FILE", tmp_path / "paper.jsonl")
 
     def _make(sess, ok: bool = True):
         from bot.config import Config
