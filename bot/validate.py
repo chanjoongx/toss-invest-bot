@@ -56,7 +56,7 @@ def _best_params(bars: list[Bar], grid: dict[str, list], base: StrategyParams,
 def walk_forward(bars: list[Bar], grid: dict[str, list], *, base: StrategyParams | None = None,
                  symbol: str = "BT", interval: str = "1m", n_windows: int = 4,
                  fee: float = 0.00015, slippage_bps: float = 0.0,
-                 workers: int | None = None) -> WalkForwardResult | None:
+                 workers: int | None = None, embargo: int = 0) -> WalkForwardResult | None:
     """앵커드 워크포워드 — 창마다 [0:train] 최적화 → 뒤 test 구간에서 OOS 성과."""
     base = base or StrategyParams()
     n = len(bars)
@@ -70,7 +70,9 @@ def walk_forward(bars: list[Bar], grid: dict[str, list], *, base: StrategyParams
     chosen: list[StrategyParams] = []
     window_rets: list[float] = []
     for i in range(1, n_windows + 1):
-        train, test = bars[: i * seg], bars[i * seg : (i + 1) * seg]
+        # 임바고: train↔test 사이 embargo 봉을 비워 경계 누수(자기상관)를 줄임
+        train = bars[: i * seg]
+        test = bars[i * seg + min(embargo, seg - 1) : (i + 1) * seg]
         best = _best_params(train, grid, base, symbol, interval, fee, slippage_bps, workers)
         chosen.append(best)
         res = simulate(test, build_strategy(best), symbol=symbol, interval=interval,
@@ -83,18 +85,29 @@ def walk_forward(bars: list[Bar], grid: dict[str, list], *, base: StrategyParams
     return WalkForwardResult(n_windows, stats, chosen, window_rets)
 
 
-def monte_carlo(trade_returns: list[float], *, n_sims: int = 1000, seed: int = 0) -> MonteCarloResult | None:
-    """트레이드 수익률을 복원추출해 자본곡선 재조합 → 최종수익·MDD 분포."""
+def monte_carlo(trade_returns: list[float], *, n_sims: int = 1000, seed: int = 0,
+                block: int = 1) -> MonteCarloResult | None:
+    """트레이드 수익률을 복원추출해 자본곡선 재조합 → 최종수익·MDD 분포.
+    block>1 이면 연속 블록 부트스트랩(자기상관/군집 보존 — IID 보다 정직)."""
     if not trade_returns:
         return None
     rng = random.Random(seed)
     n = len(trade_returns)
+    block = max(1, min(block, n))
     finals: list[float] = []
     dds: list[float] = []
     for _ in range(n_sims):
+        if block == 1:
+            sample = [trade_returns[rng.randrange(n)] for _ in range(n)]
+        else:
+            sample = []
+            while len(sample) < n:
+                start = rng.randrange(n)
+                sample.extend(trade_returns[start:start + block])
+            sample = sample[:n]
         equity, curve = 1.0, [1.0]
-        for _ in range(n):
-            equity *= 1 + trade_returns[rng.randrange(n)]
+        for r in sample:
+            equity *= 1 + r
             curve.append(equity)
         finals.append(equity - 1)
         dd, _dur = max_drawdown(curve)

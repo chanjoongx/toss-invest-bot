@@ -9,7 +9,7 @@
 
 **주요 기능**: 1분봉 진입 + 틱 청산(ATR TP/SL/트레일링) · 장 세션 게이팅 · 주문 체결추적 ·
 현실적 백테스터(봉내 체결·슬리피지·수수료) + 성과지표(Sharpe/Sortino/MDD/PF) + 파라미터 탐색(train/test) ·
-트레이드 원장·일일 손실限·위험기반 사이징 · Slack/Discord/Telegram 알림 + 하트비트 · **테스트 127개 + CI**.
+트레이드 원장·일일 손실限·위험기반 사이징 · Slack/Discord/Telegram 알림 + 하트비트 · **테스트 136개 + CI**.
 
 > ⚠️ 면책: 이 코드는 골격(템플릿)이며 수익을 보장하지 않고 투자 권유가 아닙니다. 시세 데이터는
 > 참고용이며, 프로그램 설계·오작동·투자 판단으로 인한 모든 손실 책임은 이용자에게 있습니다(토스 약관·면책고지 기준).
@@ -34,14 +34,16 @@ bot/
   orders.py         # 주문 체결 추적 + 중복방지 + 평단 보정
   metrics.py        # 성과지표 (Sharpe/Sortino/Calmar/MDD/PF/expectancy/노출도)
   backtest.py       # 현실적 백테스터 (봉내 체결·슬리피지·수수료·사이징·자본곡선)
-  optimize.py       # 파라미터 그리드서치 + train/test 분할 (과최적화 점검)
+  optimize.py       # 파라미터 그리드서치(병렬) + train/test + 통계적 엄밀함(DSR/PBO)
+  validate.py       # 워크포워드(임바고) + 몬테카를로(블록 부트스트랩)
+  stats.py          # PSR·Deflated Sharpe·MinTRL·PBO(CSCV) — 선택편향·과최적화 정량화
   ledger.py         # 트레이드 원장 (평균원가 실현손익 + 통화별 일일 집계, 영속)
   risk.py           # 리스크 가드(진입 전용·일일손실限) + KILL 스위치 + 영속 카운터
   notify.py         # 슬랙/디스코드/텔레그램 알림 + 하트비트
   logging_setup.py  # 로깅 (text | json, run-id)
   engine.py         # 폴링→봉→진입/청산→세션·리스크·사이징·검사→주문→추적→원장→알림
 deploy/             # setup_macmini.sh · systemd(클라우드) · launchd(Mac mini)
-tests/              # pytest 127개 (지표·전략·리스크·원장·엔진 …, 전부 오프라인)
+tests/              # pytest 136개 (지표·전략·리스크·원장·엔진 …, 전부 오프라인)
 docs/               # 토스 공식 API 문서 링크 (docs/README.md)
 pyproject.toml      # 패키징 + ruff/mypy/pytest 설정    ·    .github/workflows/ci.yml
 ```
@@ -134,6 +136,16 @@ python run.py walkforward 005930 1m 3000  # 워크포워드 OOS + 몬테카를�
 - **Profit Factor** — 총이익 ÷ 총손실(>1 이면 이익). **Expectancy** — 트레이드당 평균 수익률.
 - **노출도(exposure)** — 전체 봉 중 포지션 보유 비중(자본 효율의 척도).
 
+### 통계적 엄밀함 — "이 백테스트가 정직한가" (`optimize` 가 함께 출력)
+그리드서치는 *많이 시도해 고른 최고값*이라 부풀려집니다(선택편향). 그래서 다음을 함께 냅니다:
+- **Deflated Sharpe (DSR)** — 시행횟수로 벤치마크를 부풀려 선택편향을 제거한 '진짜 엣지>0' 확률. **≥95% 여야** 신뢰.
+- **OOS PSR** — 검증구간 샤프가 진짜 양(+)일 확률 (표본·왜도·첨도 반영).
+- **PBO(과최적화 확률, CSCV)** — in-sample 최고 설정이 out-of-sample 에서 중앙값 미만일 확률. **>50% 면 사실상 노이즈 선택**.
+- **MinTRL · OOS 트레이드 수** — 표본이 유의성에 충분한지. **트레이드 <30 이면 판정 자체를 보류**.
+- `walkforward` 는 **블록 부트스트랩**(자기상관 보존) + **임바고**(train↔test 경계 누수 차단).
+
+> 순수 랜덤 노이즈에 돌리면 in-sample Sharpe 는 높아도 이 지표들이 "가짜"라고 잡아냅니다 — **프레임워크가 당신을 속이지 않게 하는 장치**입니다. (참고: Bailey & López de Prado)
+
 ## 실거래 정교화 (robustness)
 실제 운영에서 사고를 막기 위한 장치들:
 - **장 운영시간 게이팅** — `market-calendar` 로 현재 세션을 판단해 **허용 세션에서만 진입**(`KR_SESSIONS`/`US_SESSIONS`). 미국 정규장의 자정 넘김(밤22:30~새벽05:00)도 정확히 처리.
@@ -174,7 +186,7 @@ python run.py walkforward 005930 1m 3000  # 워크포워드 OOS + 몬테카를�
 pip install -e ".[dev]"
 ruff check .          # 린트 + import 정렬
 mypy                  # 타입 체크 (bot/)
-pytest                # 단위/통합 테스트 127개 (실 API 불필요 — 전부 오프라인)
+pytest                # 단위/통합 테스트 136개 (실 API 불필요 — 전부 오프라인)
 ```
 [GitHub Actions](.github/workflows/ci.yml) 가 push/PR 마다 **Python 3.11~3.13** 에서 위 3가지를 돌립니다.
 테스트는 지표 수치·전략 신호·리스크 불변식(청산 캡 우회)·원장 실현손익·엔진 세션 전환을 검증합니다.

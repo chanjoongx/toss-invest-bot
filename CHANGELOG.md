@@ -3,6 +3,17 @@
 모든 주목할 만한 변경을 이 파일에 기록합니다.
 형식은 [Keep a Changelog](https://keepachangelog.com/ko/1.1.0/), 버전은 [SemVer](https://semver.org/lang/ko/)를 따릅니다.
 
+## [0.5.0] - 2026-07-12
+
+통계적 엄밀함 — 선택편향·과최적화를 정직하게 잡아내는 도구.
+
+### Added
+- **bot/stats.py**: PSR(확률적 샤프) · **Deflated Sharpe**(시행횟수 보정) · MinTRL · **PBO(CSCV, 과최적화 확률)** — Bailey & López de Prado.
+- `optimize` 출력에 **DSR · OOS PSR · PBO · MinTRL + 판정**(OOS 트레이드 <30 이면 보류) 추가.
+- `walkforward`: **블록 부트스트랩**(자기상관 보존) + **임바고**(train↔test 경계 누수 차단).
+- 노이즈 검증: 순수 랜덤워크에 돌리면 지표들이 '가짜 엣지'로 판정(프레임워크가 사용자를 속이지 않게).
+- 테스트 136개(+9).
+
 ## [0.4.0] - 2026-07-12
 
 성능 최적화 + 라이브 체결 정교화 + git 배포.

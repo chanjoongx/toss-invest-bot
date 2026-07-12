@@ -6,12 +6,21 @@ test(미래 구간)에서 성과를 확인한다. train↔test 성과 괴리가 
 """
 from __future__ import annotations
 
+import statistics
 from concurrent.futures import ProcessPoolExecutor
 from dataclasses import dataclass, replace
 from itertools import product
 
+from . import metrics
 from .backtest import BacktestResult, simulate
 from .bars import Bar
+from .stats import (
+    deflated_sharpe_ratio,
+    min_track_record_length,
+    pbo_cscv,
+    probabilistic_sharpe_ratio,
+    sharpe_stats,
+)
 from .strategy import StrategyParams, build_strategy
 
 
@@ -91,3 +100,77 @@ def format_opt(results: list[OptResult], keys: list[str], top: int = 10) -> str:
             f"| {r.test.stats.sharpe:8.2f} {r.test.stats.total_return * 100:+5.1f}% | {r.train.stats.n_trades:5d}"
         )
     return "\n".join(lines)
+
+
+@dataclass
+class RigorStats:
+    n_trials: int
+    deflated_sharpe: float | None    # 선택편향 제거 후 '진짜 엣지>0' 확률
+    oos_psr: float | None            # OOS 샤프가 진짜 양(+)일 확률
+    pbo: float | None                # 과최적화 확률(CSCV)
+    min_trl: float | None            # 유의성에 필요한 최소 관측 수(OOS)
+    n_oos_trades: int
+
+
+def rigor_stats(results: list[OptResult], full_bars: list[Bar], *, symbol: str = "BT",
+                interval: str = "1m", fee: float = 0.00015, slippage_bps: float = 0.0,
+                workers: int | None = None) -> RigorStats | None:
+    """그리드 결과의 통계적 엄밀함 — DSR(선택편향)·OOS PSR·PBO(과최적화)·MinTRL."""
+    if not results:
+        return None
+    best = results[0]
+    best_train_ret = metrics.returns_from_curve(best.train.equity_curve)
+    best_oos_ret = metrics.returns_from_curve(best.test.equity_curve)
+    trial_srs = [s.sharpe for r in results
+                 if (s := sharpe_stats(metrics.returns_from_curve(r.train.equity_curve)))]
+    sr_var = statistics.pvariance(trial_srs) if len(trial_srs) > 1 else 0.0
+    pbo = None
+    if len(results) >= 4 and len(full_bars) >= 200:      # PBO(CSCV): 전체구간 설정별 봉단위 수익 행렬
+        full = eval_params([r.params for r in results], [full_bars], symbol=symbol,
+                           interval=interval, fee=fee, slippage_bps=slippage_bps, workers=workers)
+        cols = [metrics.returns_from_curve(res[0].equity_curve) for res in full]
+        if cols and cols[0]:
+            matrix = [list(row) for row in zip(*cols, strict=True)]
+            pbo = pbo_cscv(matrix, n_splits=10)
+    return RigorStats(
+        n_trials=len(results),
+        deflated_sharpe=deflated_sharpe_ratio(best_train_ret, sr_var, len(results)),
+        oos_psr=probabilistic_sharpe_ratio(best_oos_ret),
+        pbo=pbo,
+        min_trl=min_track_record_length(best_oos_ret),
+        n_oos_trades=best.test.stats.n_trades,
+    )
+
+
+def _pct(x: float | None) -> str:
+    return "n/a" if x is None else f"{x * 100:.0f}%"
+
+
+def _fmt_trl(x: float | None) -> str:
+    if x is None:
+        return "n/a"
+    return ">1e6 관측(사실상 불가)" if x > 1e6 else f"{x:,.0f} 관측"
+
+
+def _verdict(r: RigorStats) -> str:
+    if r.n_oos_trades < 30:
+        return "표본 부족 — 판정 보류(OOS 트레이드 <30, 통계적으로 무의미)"
+    dsr = r.deflated_sharpe if r.deflated_sharpe is not None else 0.0
+    pbo = r.pbo if r.pbo is not None else 1.0
+    psr = r.oos_psr if r.oos_psr is not None else 0.0
+    if dsr >= 0.95 and pbo <= 0.5 and psr >= 0.9:
+        return "선택편향/과최적화 신호 낮음 — 실계좌 소액 검증 가치 있음"
+    return "⚠ 선택편향/과최적화 가능성 높음 — 이 '최적' 파라미터를 신뢰하지 말 것"
+
+
+def format_rigor(r: RigorStats) -> str:
+    return "\n".join([
+        "━━ 통계적 엄밀함 (백테스트가 정직한지) ━━",
+        f"  시행(조합) 수      : {r.n_trials}",
+        f"  Deflated Sharpe    : {_pct(r.deflated_sharpe)}  (선택편향 제거 후 '진짜 엣지>0' 확률; ≥95% 신뢰)",
+        f"  OOS PSR            : {_pct(r.oos_psr)}  (검증구간 샤프가 진짜 양(+)일 확률)",
+        f"  PBO(과최적화 확률) : {_pct(r.pbo)}  (낮을수록 좋음; >50% 면 사실상 노이즈 선택)",
+        f"  OOS 트레이드 수    : {r.n_oos_trades}  (수십 개 미만이면 통계적으로 무의미)",
+        f"  MinTRL             : {_fmt_trl(r.min_trl)}  (유의성에 필요한 최소 표본)",
+        f"  ▶ 판정: {_verdict(r)}",
+    ])

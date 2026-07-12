@@ -25,7 +25,7 @@ from bot.config import Config
 from bot.engine import Engine
 from bot.logging_setup import setup_logging
 from bot.notify import Notifier
-from bot.optimize import format_opt, grid_search
+from bot.optimize import format_opt, format_rigor, grid_search, rigor_stats
 from bot.strategy import build_strategy, build_strategy_params
 from bot.validate import format_monte_carlo, format_walk_forward, monte_carlo, walk_forward
 
@@ -101,6 +101,11 @@ async def _optimize(cfg: Config) -> None:
     best = results[0]
     print(f"\n최적(train Sharpe {best.score:.2f}) → test 구간 검증:")
     print(format_report(symbol, base.name, len(bars), best.test))
+    rig = rigor_stats(results, bars, symbol=symbol, interval=interval,
+                      slippage_bps=cfg.backtest_slippage_bps, workers=workers)
+    if rig:
+        print()
+        print(format_rigor(rig))
 
 
 async def _walkforward(cfg: Config) -> None:
@@ -118,16 +123,22 @@ async def _walkforward(cfg: Config) -> None:
         bars = await fetch_bars(c, symbol, interval, count)
     workers = os.cpu_count() if len(bars) >= 6000 else None
     wf = walk_forward(bars, grid, base=base, symbol=symbol, interval=interval,
-                      slippage_bps=cfg.backtest_slippage_bps, workers=workers)
+                      slippage_bps=cfg.backtest_slippage_bps, workers=workers, embargo=base.window)
     if wf is None:
         print("봉이 부족합니다. count 를 늘리세요.")
         return
     print(format_walk_forward(symbol, wf))
     full = simulate(bars, build_strategy(base), symbol=symbol, interval=interval,
                     slippage_bps=cfg.backtest_slippage_bps)
-    mc = monte_carlo([t.ret for t in full.trades], n_sims=1000, seed=0)
+    trades = [t.ret for t in full.trades]
+    mc = monte_carlo(trades, n_sims=1000, seed=0, block=5)   # 블록 부트스트랩(자기상관 보존)
     print()
-    print(format_monte_carlo(mc) if mc else "(트레이드가 없어 몬테카를로 생략)")
+    if mc:
+        print(format_monte_carlo(mc))
+        if len(trades) < 30:
+            print(f"  ⚠ 트레이드 {len(trades)}개 — 30개 미만이면 통계적으로 신뢰 어려움")
+    else:
+        print("(트레이드가 없어 몬테카를로 생략)")
 
 
 async def _run(cfg: Config) -> None:
