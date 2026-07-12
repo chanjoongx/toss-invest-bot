@@ -14,6 +14,7 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import logging
+import os
 import signal
 import sys
 import uuid
@@ -93,8 +94,9 @@ async def _optimize(cfg: Config) -> None:
     if len(bars) < 2 * (base.window + base.atr_period + 5):
         print(f"봉이 부족합니다({len(bars)}개). train/test 분할엔 더 많은 count 가 필요합니다.")
         return
+    workers = os.cpu_count() if len(bars) >= 6000 else None   # 큰 히스토리에서만 병렬(작으면 오버헤드)
     results = grid_search(bars, grid, base=base, symbol=symbol, interval=interval,
-                          slippage_bps=cfg.backtest_slippage_bps)
+                          slippage_bps=cfg.backtest_slippage_bps, workers=workers)
     print(format_opt(results, list(grid)))
     best = results[0]
     print(f"\n최적(train Sharpe {best.score:.2f}) → test 구간 검증:")
@@ -114,8 +116,9 @@ async def _walkforward(cfg: Config) -> None:
             else {"tp_k": [1.0, 1.5, 2.0], "sl_k": [0.8, 1.0, 1.5], "trail_k": [1.0, 1.5, 2.0]})
     async with TossClient(cfg) as c:
         bars = await fetch_bars(c, symbol, interval, count)
+    workers = os.cpu_count() if len(bars) >= 6000 else None
     wf = walk_forward(bars, grid, base=base, symbol=symbol, interval=interval,
-                      slippage_bps=cfg.backtest_slippage_bps)
+                      slippage_bps=cfg.backtest_slippage_bps, workers=workers)
     if wf is None:
         print("봉이 부족합니다. count 를 늘리세요.")
         return

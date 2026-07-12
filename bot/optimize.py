@@ -6,6 +6,7 @@ test(미래 구간)에서 성과를 확인한다. train↔test 성과 괴리가 
 """
 from __future__ import annotations
 
+from concurrent.futures import ProcessPoolExecutor
 from dataclasses import dataclass, replace
 from itertools import product
 
@@ -27,24 +28,54 @@ def _score(res: BacktestResult) -> float:
     return res.stats.sharpe if res.stats.n_trades > 0 else -1e9
 
 
+# ── 병렬 평가 (initializer 로 봉 데이터를 워커당 1회만 전달 → 조합마다 재전송 방지) ──
+_CTX: dict = {}
+
+
+def _pool_init(bars_sets: list[list[Bar]], symbol: str, interval: str, fee: float, slip: float) -> None:
+    _CTX["v"] = (bars_sets, symbol, interval, fee, slip)
+
+
+def _pool_run(params: StrategyParams) -> list[BacktestResult]:
+    bars_sets, symbol, interval, fee, slip = _CTX["v"]
+    return [simulate(b, build_strategy(params), symbol=symbol, interval=interval, fee=fee, slippage_bps=slip)
+            for b in bars_sets]
+
+
+def eval_params(param_list: list[StrategyParams], bars_sets: list[list[Bar]], *,
+                symbol: str = "BT", interval: str = "1m", fee: float = 0.00015,
+                slippage_bps: float = 0.0, workers: int | None = None) -> list[list[BacktestResult]]:
+    """각 params 를 여러 bars_sets 에 시뮬. workers>1 이면 프로세스 병렬(결과 순서 보존).
+
+    큰 그리드/긴 히스토리를 멀티코어로 가속. 봉 데이터는 initializer 로 워커당 1회만 전달하고
+    조합(작은 dataclass)만 map 으로 뿌려 직렬화 비용을 최소화한다. 리눅스/맥(fork)에서 특히 효과적.
+    """
+    if workers and workers > 1 and len(param_list) > 1:
+        with ProcessPoolExecutor(max_workers=workers, initializer=_pool_init,
+                                 initargs=(bars_sets, symbol, interval, fee, slippage_bps)) as ex:
+            return list(ex.map(_pool_run, param_list))
+    _pool_init(bars_sets, symbol, interval, fee, slippage_bps)
+    return [_pool_run(p) for p in param_list]
+
+
+def param_grid(base: StrategyParams, grid: dict[str, list]) -> list[StrategyParams]:
+    """grid(파라미터→후보) 전조합을 StrategyParams 리스트로."""
+    keys = list(grid)
+    return [replace(base, **dict(zip(keys, c, strict=True))) for c in product(*(grid[k] for k in keys))]
+
+
 def grid_search(
     bars: list[Bar], grid: dict[str, list], *, base: StrategyParams | None = None,
     symbol: str = "BT", interval: str = "1m", train_frac: float = 0.7,
-    fee: float = 0.00015, slippage_bps: float = 0.0,
+    fee: float = 0.00015, slippage_bps: float = 0.0, workers: int | None = None,
 ) -> list[OptResult]:
     """grid(파라미터→후보) 전조합을 train 에서 평가하고 test 로 검증. score 내림차순 정렬."""
     base = base or StrategyParams()
     split = int(len(bars) * train_frac)
-    train_bars, test_bars = bars[:split], bars[split:]
-    keys = list(grid)
-    out: list[OptResult] = []
-    for combo in product(*(grid[k] for k in keys)):
-        params = replace(base, **dict(zip(keys, combo, strict=True)))
-        tr = simulate(train_bars, build_strategy(params), symbol=symbol, interval=interval,
-                      fee=fee, slippage_bps=slippage_bps)
-        te = simulate(test_bars, build_strategy(params), symbol=symbol, interval=interval,
-                      fee=fee, slippage_bps=slippage_bps)
-        out.append(OptResult(params, tr, te, _score(tr)))
+    param_list = param_grid(base, grid)
+    results = eval_params(param_list, [bars[:split], bars[split:]], symbol=symbol,
+                          interval=interval, fee=fee, slippage_bps=slippage_bps, workers=workers)
+    out = [OptResult(p, tr, te, _score(tr)) for p, (tr, te) in zip(param_list, results, strict=True)]
     out.sort(key=lambda r: r.score, reverse=True)
     return out
 

@@ -10,12 +10,12 @@ from __future__ import annotations
 
 import math
 import random
-from dataclasses import dataclass, replace
-from itertools import product
+from dataclasses import dataclass
 
 from .backtest import simulate
 from .bars import Bar
 from .metrics import PerfStats, max_drawdown, periods_per_year, summarize
+from .optimize import eval_params, param_grid
 from .strategy import StrategyParams, build_strategy
 
 
@@ -39,14 +39,14 @@ class MonteCarloResult:
 
 
 def _best_params(bars: list[Bar], grid: dict[str, list], base: StrategyParams,
-                 symbol: str, interval: str, fee: float, slippage_bps: float) -> StrategyParams:
-    """in-sample Sharpe 최대 파라미터(트레이드 없으면 배제)."""
+                 symbol: str, interval: str, fee: float, slippage_bps: float,
+                 workers: int | None = None) -> StrategyParams:
+    """in-sample Sharpe 최대 파라미터(트레이드 없으면 배제). workers>1 이면 병렬 평가."""
+    param_list = param_grid(base, grid)
+    results = eval_params(param_list, [bars], symbol=symbol, interval=interval,
+                          fee=fee, slippage_bps=slippage_bps, workers=workers)
     best, best_score = base, -math.inf
-    keys = list(grid)
-    for combo in product(*(grid[k] for k in keys)):
-        params = replace(base, **dict(zip(keys, combo, strict=True)))
-        res = simulate(bars, build_strategy(params), symbol=symbol, interval=interval,
-                       fee=fee, slippage_bps=slippage_bps)
+    for params, (res,) in zip(param_list, results, strict=True):
         score = res.stats.sharpe if res.stats.n_trades > 0 else -math.inf
         if score > best_score:
             best, best_score = params, score
@@ -55,7 +55,8 @@ def _best_params(bars: list[Bar], grid: dict[str, list], base: StrategyParams,
 
 def walk_forward(bars: list[Bar], grid: dict[str, list], *, base: StrategyParams | None = None,
                  symbol: str = "BT", interval: str = "1m", n_windows: int = 4,
-                 fee: float = 0.00015, slippage_bps: float = 0.0) -> WalkForwardResult | None:
+                 fee: float = 0.00015, slippage_bps: float = 0.0,
+                 workers: int | None = None) -> WalkForwardResult | None:
     """앵커드 워크포워드 — 창마다 [0:train] 최적화 → 뒤 test 구간에서 OOS 성과."""
     base = base or StrategyParams()
     n = len(bars)
@@ -70,7 +71,7 @@ def walk_forward(bars: list[Bar], grid: dict[str, list], *, base: StrategyParams
     window_rets: list[float] = []
     for i in range(1, n_windows + 1):
         train, test = bars[: i * seg], bars[i * seg : (i + 1) * seg]
-        best = _best_params(train, grid, base, symbol, interval, fee, slippage_bps)
+        best = _best_params(train, grid, base, symbol, interval, fee, slippage_bps, workers)
         chosen.append(best)
         res = simulate(test, build_strategy(best), symbol=symbol, interval=interval,
                        fee=fee, slippage_bps=slippage_bps)
