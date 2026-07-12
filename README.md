@@ -1,7 +1,15 @@
-# 토스증권 Open API 자동매매 봇 (스캐폴드)
+# 토스증권 Open API 자동매매 봇
 
-국내(KRX) + 미국 주식을 하나의 REST API로 다루는 단타 봇 골격입니다.
+[![CI](https://github.com/chanjoongx/toss-invest-bot/actions/workflows/ci.yml/badge.svg)](https://github.com/chanjoongx/toss-invest-bot/actions/workflows/ci.yml)
+![Python](https://img.shields.io/badge/python-3.11%2B-blue)
+[![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
+
+국내(KRX) + 미국 주식을 하나의 REST API로 다루는 **1분봉 능동매매** 봇입니다(롱온리).
 **기본값은 `DRY_RUN=true`** — 실제 주문 대신 "보낼 주문"만 로그에 찍습니다. 충분히 검증한 뒤에만 실거래로 전환하세요.
+
+**주요 기능**: 1분봉 진입 + 틱 청산(ATR TP/SL/트레일링) · 장 세션 게이팅 · 주문 체결추적 ·
+현실적 백테스터(봉내 체결·슬리피지·수수료) + 성과지표(Sharpe/Sortino/MDD/PF) + 파라미터 탐색(train/test) ·
+트레이드 원장·일일 손실限·위험기반 사이징 · Slack/Discord/Telegram 알림 + 하트비트 · **테스트 96개 + CI**.
 
 > ⚠️ 면책: 이 코드는 골격(템플릿)이며 수익을 보장하지 않고 투자 권유가 아닙니다. 시세 데이터는
 > 참고용이며, 프로그램 설계·오작동·투자 판단으로 인한 모든 손실 책임은 이용자에게 있습니다(토스 약관·면책고지 기준).
@@ -13,7 +21,7 @@
 
 ## 구조
 ```
-run.py              # 엔트리포인트 (run / accounts / discover / notify / backtest)
+run.py              # 엔트리포인트 (run / accounts / discover / notify / backtest / optimize)
 bot/
   config.py         # .env 설정 + KST 유틸
   ratelimit.py      # 그룹별 초당 한도 리미터 (ORDER 개장피크 3/s 반영)
@@ -24,27 +32,35 @@ bot/
   strategy.py       # 봉 진입 + 틱 청산 전략(평균회귀/모멘텀) + ATR 위험관리
   marketclock.py    # 장 운영시간(세션) 게이팅 (자정 넘김 처리)
   orders.py         # 주문 체결 추적 + 중복방지 + 평단 보정
-  backtest.py       # 오프라인 시뮬레이터 (캔들로 전략 검증, 라이브와 동일 로직)
-  risk.py           # 리스크 가드(진입 전용) + KILL 스위치 + 영속 카운터
+  metrics.py        # 성과지표 (Sharpe/Sortino/Calmar/MDD/PF/expectancy/노출도)
+  backtest.py       # 현실적 백테스터 (봉내 체결·슬리피지·수수료·사이징·자본곡선)
+  optimize.py       # 파라미터 그리드서치 + train/test 분할 (과최적화 점검)
+  ledger.py         # 트레이드 원장 (평균원가 실현손익 + 통화별 일일 집계, 영속)
+  risk.py           # 리스크 가드(진입 전용·일일손실限) + KILL 스위치 + 영속 카운터
   notify.py         # 슬랙/디스코드/텔레그램 알림 + 하트비트
-  engine.py         # 폴링→봉→진입/청산→세션·리스크·체결검사→주문→추적→알림
+  logging_setup.py  # 로깅 (text | json, run-id)
+  engine.py         # 폴링→봉→진입/청산→세션·리스크·사이징·검사→주문→추적→원장→알림
 deploy/             # setup_macmini.sh · systemd(클라우드) · launchd(Mac mini)
+tests/              # pytest 96개 (지표·전략·리스크·원장·엔진 …, 전부 오프라인)
 docs/               # 토스 공식 API 문서 링크 (docs/README.md)
+pyproject.toml      # 패키징 + ruff/mypy/pytest 설정    ·    .github/workflows/ci.yml
 ```
 
 ## 시작하기
 ```bash
 python -m venv .venv
 # Windows: .venv\Scripts\activate   |   macOS/Linux: source .venv/bin/activate
-pip install -r requirements.txt
+pip install -e .              # 런타임만. 개발(테스트·린트)까지: pip install -e ".[dev]"
 
 cp .env.example .env          # Windows: copy .env.example .env
 #  → .env 에 client_id / client_secret 입력
 
-python run.py accounts        # 계좌 목록 확인 → accountSeq 를 .env(TOSS_ACCOUNT_SEQ)에 입력
-python run.py discover        # 시세/잔고 응답 원형 출력 → 필드명 확인 (아래 주의 참고)
-python run.py notify          # 알림(슬랙 등) 채널로 테스트 메시지 전송 (자격증명 불필요)
-python run.py                 # 봇 실행 (DRY_RUN=true 권장)
+python run.py accounts                # 계좌 목록 확인 → accountSeq 를 .env(TOSS_ACCOUNT_SEQ)에 입력
+python run.py discover                # 시세/잔고 응답 원형 출력 → 필드명 확인 (아래 주의 참고)
+python run.py notify                  # 알림(슬랙 등) 채널로 테스트 메시지 전송 (자격증명 불필요)
+python run.py backtest 005930 1m 500  # 백테스트 (성과지표 리포트)
+python run.py optimize 005930 1m 2000 # 파라미터 탐색 (train→test)
+python run.py                         # 봇 실행 (DRY_RUN=true 권장)
 ```
 
 ## API 스펙 (토스 공식 문서 v1.0.3 기준 검증 완료)
@@ -92,12 +108,25 @@ python run.py                 # 봇 실행 (DRY_RUN=true 권장)
 
 > ⚠️ 검증된 **위험관리 골격**이지 수익 보장 로직이 아닙니다. 백테스트로 파라미터를 맞추고 본인 엣지로 교체하세요.
 
-**백테스트(실거래 전 필수):**
+**백테스트 & 파라미터 탐색(실거래 전 필수):**
 ```bash
-python run.py backtest 005930 1m 500     # 종목 / 봉(1m·1d) / 캔들수
-# → 트레이드 수, 승률, 총수익(복리), 평균수익, 최대낙폭(MDD), 최근 트레이드
+python run.py backtest 005930 1m 500      # 성과지표 리포트(아래 '지표 용어' 참고)
+python run.py optimize 005930 1m 2000     # train(70%) 그리드서치 → test(30%) 검증
 ```
-라이브도 폴링 현재가를 **1분봉으로 집계**해 동일한 `on_bar`/`on_price` 로직으로 평가하므로 백테스트와 **진입 캐던스가 일치**합니다. 남는 차이는 체결 모델(백테스트는 종가·슬리피지 0·부분체결 미반영)뿐이니 그 점만 감안하세요.
+- **현실적 체결 모델** — 진입은 봉 마감(종가+슬리피지), 청산은 **봉내 경로(시가→저가→고가→종가)** 를
+  `on_price` 에 먹여 손절/익절이 봉 안에서 터지는 지점에 체결(보수적으로 저가 먼저). 왕복 수수료·슬리피지(`BACKTEST_SLIPPAGE_BPS`) 반영.
+- **성과지표**(`bot/metrics.py`) — Sharpe·Sortino·Calmar·최대낙폭(+지속)·Profit Factor·Expectancy·노출도.
+- **과최적화 점검** — `optimize` 는 시간순 train/test 로 나눠 in-sample 최적값이 out-of-sample 에서도
+  버티는지 보여줍니다. **train 만 좋고 test 가 무너지면 과최적화 신호**.
+- 라이브도 폴링 현재가를 1분봉으로 집계해 **동일한 `on_bar`/`on_price`** 로 평가 → 진입 캐던스 일치.
+  (백테스트는 단일종목·단일포지션·부분체결 미반영 — 라이브 성과 보장 아님.)
+
+### 퀀트 지표 용어 (리포트 읽는 법)
+- **Sharpe / Sortino** — 위험(변동성 / 하방변동성) 대비 수익. 높을수록 좋음. *(연율화 — 분봉은 참고용)*
+- **Calmar** — CAGR ÷ |최대낙폭|. *(분봉 연율화는 발산 → 리포트엔 n/a 로 표기)*
+- **MDD(최대낙폭)** — 직전 고점 대비 최대 하락률(+지속 봉 수). 실패 시 얼마나 아픈지.
+- **Profit Factor** — 총이익 ÷ 총손실(>1 이면 이익). **Expectancy** — 트레이드당 평균 수익률.
+- **노출도(exposure)** — 전체 봉 중 포지션 보유 비중(자본 효율의 척도).
 
 ## 실거래 정교화 (robustness)
 실제 운영에서 사고를 막기 위한 장치들:
@@ -107,7 +136,10 @@ python run.py backtest 005930 1m 500     # 종목 / 봉(1m·1d) / 캔들수
 - **유효 포지션 = 실보유 + 미체결 잔량** — 체결 지연 중 중복 진입 방지.
 - **실거래 사전검사** — 매수 전 `buying-power`(통화별), 매도 전 `sellable-quantity` 확인(`PRETRADE_CHECKS`).
 - **통화 인식 리스크** — 1회 주문금액 한도를 KR(KRW)/US(USD) 분리(`MAX_NOTIONAL_PER_ORDER`/`MAX_NOTIONAL_USD`).
-- **청산 우선 원칙** — 쿨다운·일일한도·금액·수량 캡은 **진입(BUY)에만** 적용. **손절/익절(SELL)은 막지 않음**(KILL 스위치만 전체 정지).
+- **청산 우선 원칙** — 쿨다운·일일한도·금액·수량·일일손실 캡은 **진입(BUY)에만** 적용. **손절/익절(SELL)은 막지 않음**(KILL 스위치만 전체 정지).
+- **트레이드 원장 & 실현손익** — 체결을 `state/trades.jsonl`(모의는 `paper_trades.jsonl`)에 기록하고 평균원가로 라운드트립 실현손익을 계산. 체결 알림에 실현손익 표기, 재시작해도 오늘 손익 복구.
+- **일일 손실限 정지** — 오늘 실현손실이 `MAX_DAILY_LOSS_KRW`/`_USD` 이상이면 **신규 진입만** 중단(청산은 계속). `0`=비활성.
+- **위험기반 포지션 사이징(옵션)** — `POSITION_SIZING=risk` 면 ATR 손절폭과 1회 위험예산(`RISK_PER_TRADE_KRW`/`_USD`)으로 수량 산정. 기본은 `fixed`(STRATEGY_LOT 고정).
 - **영속 카운터** — 일일 주문 수를 `state/risk.json` 에 저장해 재시작해도 유지.
 
 ## 알림 & 하트비트 (Slack / Discord / Telegram)
@@ -126,10 +158,20 @@ python run.py backtest 005930 1m 500     # 종목 / 봉(1m·1d) / 캔들수
 - 즉, "전략 알림"은 봇이, "봇이 죽었다는 알림"은 외부 감시가 담당 — 이 둘을 합쳐야 무인 운영이 완성됩니다.
 
 ## 안전장치
-- **DRY_RUN** — 실주문 차단(기본 on)
+- **DRY_RUN** — 실주문 차단(기본 on). 모의 모드도 원장에 실현손익을 기록해 페이퍼 성과를 볼 수 있음.
 - **KILL 스위치** — 작업 폴더에 `KILL` 파일 생성 시 즉시 매매 중단 (`type NUL > KILL` / `touch KILL`)
-- **리스크 한도** — 일일 주문수·1회 금액·종목당 수량·쿨다운 (.env 에서 조정)
+- **리스크 한도** — 일일 주문수·1회 금액·종목당 수량·쿨다운·**일일 실현손실** (.env 에서 조정, 모두 진입 전용)
 - **레이트리밋** — 그룹별 초당 한도 + 429 백오프. 약관상 '비정상 부하' 반복은 이용중지/해지 사유이니 한도를 임의로 올리지 마세요.
+
+## 개발 · 테스트 · CI
+```bash
+pip install -e ".[dev]"
+ruff check .          # 린트 + import 정렬
+mypy                  # 타입 체크 (bot/)
+pytest                # 단위/통합 테스트 96개 (실 API 불필요 — 전부 오프라인)
+```
+[GitHub Actions](.github/workflows/ci.yml) 가 push/PR 마다 **Python 3.11~3.13** 에서 위 3가지를 돌립니다.
+테스트는 지표 수치·전략 신호·리스크 불변식(청산 캡 우회)·원장 실현손익·엔진 세션 전환을 검증합니다.
 
 ## 배포 (둘 다 시장 → 사실상 24h)
 - **서울 리전 클라우드 VM** — `deploy/toss-bot.service` (systemd, 자동재시작). 토스 서버와 레이턴시 최저, 정전·인터넷과 무관.

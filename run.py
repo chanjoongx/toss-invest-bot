@@ -15,20 +15,17 @@ import contextlib
 import logging
 import signal
 import sys
+import uuid
 
 from bot.backtest import fetch_bars, format_report, simulate
 from bot.client import TossClient
 from bot.config import Config
 from bot.engine import Engine
+from bot.logging_setup import setup_logging
 from bot.notify import Notifier
 from bot.optimize import format_opt, grid_search
 from bot.strategy import build_strategy, build_strategy_params
 
-logging.basicConfig(
-    level=logging.INFO,
-    format="%(asctime)s %(levelname)-7s %(name)s | %(message)s",
-    datefmt="%H:%M:%S",
-)
 log = logging.getLogger("run")
 
 
@@ -117,6 +114,7 @@ async def _run(cfg: Config) -> None:
 
 def main() -> None:
     cfg = Config()
+    setup_logging(cfg.log_format, run_id=uuid.uuid4().hex[:8])
     cmd = sys.argv[1] if len(sys.argv) > 1 else "run"
     coro = {"accounts": _accounts, "discover": _discover, "notify": _notify,
             "backtest": _backtest, "optimize": _optimize, "run": _run}.get(cmd)

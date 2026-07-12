@@ -3,7 +3,7 @@
 모든 주목할 만한 변경을 이 파일에 기록합니다.
 형식은 [Keep a Changelog](https://keepachangelog.com/ko/1.1.0/), 버전은 [SemVer](https://semver.org/lang/ko/)를 따릅니다.
 
-## [Unreleased]
+## [0.2.0] - 2026-07-12
 
 프로덕션 정비 — 퀀트 워크플로우로 끌어올리기.
 
